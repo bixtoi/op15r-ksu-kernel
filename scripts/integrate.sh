@@ -50,6 +50,20 @@ open(p, "w", encoding="utf-8").write(s)
 print(f"KernelSU Kbuild pinned to KSU_VERSION={ver}")
 PY
 
+if [ -n "${KSU_CUSTOM_SIZE:-}" ] && [ -n "${KSU_CUSTOM_HASH:-}" ]; then
+  python3 - "$KSU/kernel/Kbuild" "$KSU_CUSTOM_SIZE" "$KSU_CUSTOM_HASH" <<'PY'
+import re, sys
+p, sz, h = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+s, n1 = re.subn(r'^KSU_EXPECTED_SIZE\s*\?=\s*.*$', f'KSU_EXPECTED_SIZE ?= {sz}', s, count=1, flags=re.M)
+s, n2 = re.subn(r'^KSU_EXPECTED_HASH\s*\?=\s*.*$', f'KSU_EXPECTED_HASH ?= {h}', s, count=1, flags=re.M)
+if (n1, n2) != (1, 1):
+    sys.exit(f"KernelSU Kbuild cert anchors moved: size={n1} hash={n2}")
+open(p, "w", encoding="utf-8").write(s)
+print(f"KernelSU Kbuild patched to custom manager cert: size={sz} hash={h}")
+PY
+fi
+
 grep -E '^KSU_PACKAGE_NAME|^KSU_EXPECTED_(SIZE|HASH)' "$KSU/kernel/Kbuild"
 
 [ -e drivers/kernelsu ] && die "drivers/kernelsu already exists"

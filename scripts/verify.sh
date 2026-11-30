@@ -54,11 +54,13 @@ if [ "${CONFIG_ONLY:-0}" = 1 ]; then
   exit 0
 fi
 
-say "4. Image binary contents & official KernelSU manager signing key"
-python3 -I - "$IMG" "$STOCK_RELEASE" <<'PY' || fail=1
+say "4. Image binary contents & KernelSU manager signing key"
+EXPECTED_KSU_HASH="${KSU_CUSTOM_HASH:-c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6}"
+python3 -I - "$IMG" "$STOCK_RELEASE" "$EXPECTED_KSU_HASH" <<'PY' || fail=1
 import re, sys
 img = open(sys.argv[1], "rb").read()
 stock = sys.argv[2]
+want_hash = sys.argv[3].encode()
 ok = True
 m = re.search(rb"Linux version (6\.\S+)", img)
 rel = m.group(1).decode() if m else None
@@ -73,8 +75,8 @@ for needle, why in [
     (b"susfs", "SUSFS"),
     (b"nomount", "NoMount"),
     (b"baseband_guard", "Baseband Guard"),
-    (b"me.weishu.kernelsu", "Official KernelSU package"),
-    (b"c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6", "Official KernelSU cert hash"),
+    (b"me.weishu.kernelsu", "KernelSU package"),
+    (want_hash, "KernelSU manager cert hash"),
 ]:
     c = img.count(needle)
     print(f"{why:30s} {'ok' if c else 'MISSING'} ({c} hits)")
