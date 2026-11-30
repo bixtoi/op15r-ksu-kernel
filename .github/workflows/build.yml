@@ -91,12 +91,23 @@ jobs:
       - name: Sync Google kernel source (pinned to OnePlus 15R commit 242e1a07f878)
         run: bash scripts/sync-source.sh
 
-      - name: Fetch latest official tiann/KernelSU Manager APK
+      - name: Fetch matching official tiann/KernelSU Manager APK (exact KSU_PIN CI artifact, release fallback)
         run: |
           set -euo pipefail
+          source pins.env
           mkdir -p "$WORK/manager" "$OUT"
-          gh release download --repo tiann/KernelSU --pattern 'KernelSU_v*-release.apk' --dir "$WORK/manager" --clobber
-          APK=$(ls "$WORK/manager"/KernelSU_v*-release.apk | head -1)
+          RUN_ID=$(gh api "repos/tiann/KernelSU/actions/runs?head_sha=${KSU_PIN}" \
+            --jq '.workflow_runs[] | select(.name=="Build Manager" and .conclusion=="success") | .id' | head -1 || true)
+          if [ -n "$RUN_ID" ]; then
+            echo "Downloading matching CI manager artifact from tiann/KernelSU run $RUN_ID ($KSU_PIN)..."
+            gh run download "$RUN_ID" --repo tiann/KernelSU -n manager -D "$WORK/manager" || true
+          fi
+          APK=$(find "$WORK/manager" -name 'KernelSU_v*-release.apk' | head -1 || true)
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
+            echo "::warning::Exact CI manager artifact unavailable; falling back to latest tiann/KernelSU release APK"
+            gh release download --repo tiann/KernelSU --pattern 'KernelSU_v*-release.apk' --dir "$WORK/manager" --clobber
+            APK=$(ls "$WORK/manager"/KernelSU_v*-release.apk | head -1)
+          fi
           [ -f "$APK" ] || { echo "::error::failed to locate official KernelSU manager APK"; exit 1; }
           BADGING=$(aapt dump badging "$APK" | head -1)
           MCODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
