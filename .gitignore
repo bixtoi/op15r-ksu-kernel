@@ -1,0 +1,7 @@
+/kernel/
+/work/
+/out/
+*.orig
+*.rej
+__pycache__/
+*.pyc
