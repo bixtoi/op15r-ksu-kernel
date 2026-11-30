@@ -35,13 +35,6 @@ CONFIG_TMPFS_POSIX_ACL=y
 CONFIG_KALLSYMS=y
 CONFIG_KALLSYMS_ALL=y
 
-# ---- USB/OTG Filesystems (NTFS3, exFAT, Btrfs) ---------------------------------------------------------
-CONFIG_NTFS3_FS=y
-CONFIG_NTFS3_LZX_XPRESS=y
-CONFIG_NTFS3_FS_POSIX_ACL=y
-CONFIG_EXFAT_FS=y
-CONFIG_BTRFS_FS=y
-
 # ---- Networking: BBR/BBRv3, CAKE, PIE, FQ, FQ_CODEL, ip_set, IPv6 NAT, TTL/HL, WireGuard, CIFS --------
 CONFIG_TCP_CONG_ADVANCED=y
 CONFIG_TCP_CONG_BBR=y
