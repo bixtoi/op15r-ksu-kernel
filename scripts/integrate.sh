@@ -178,25 +178,7 @@ PY
 grep -q 'BBG_ENABLED		\\' include/linux/lsm_count.h || die "lsm_count.h not patched"
 
 # --------------------------------------------------------------------------------------------------------
-say "6/11 NTSync"
-rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
-apply_patch "$WP/ntsync/ntsync_compat_android16-6.12.patch"
-apply_patch "$WP/ntsync/ntsync_base.patch"
-if grep -qE '^\s*depends on BROKEN' drivers/misc/Kconfig; then
-  python3 - drivers/misc/Kconfig <<'PY'
-import re, sys
-p = sys.argv[1]; s = open(p).read()
-m = re.search(r'(config NTSYNC\n(?:\t.*\n|\n(?=\t))*)', s)
-if not m: sys.exit("config NTSYNC block not found")
-blk = m.group(1); new = blk.replace("\tdepends on BROKEN\n", "")
-if blk == new: sys.exit("NTSYNC block has no 'depends on BROKEN'")
-open(p, "w").write(s.replace(blk, new, 1))
-PY
-fi
-need_symbol NTSYNC
-
-# --------------------------------------------------------------------------------------------------------
-say "8/12 Unicode bypass fix (WildKernels)"
+say "6/10 Unicode bypass fix (WildKernels)"
 if [ "${WITH_UNICODE:-true}" = true ]; then
   apply_patch "$WP/unicode_bypass_fix_6.1+.patch"
 else
@@ -238,9 +220,7 @@ else
 fi
 
 # --------------------------------------------------------------------------------------------------------
-say "11/12 GKI module list & ThinLTO C ashmem driver swap"
-python3 "$WILD_SCRIPTS/cifs_modules_fix.py" "$PWD" fs/netfs/netfs.ko
-
+say "9/10 GKI module list & ThinLTO C ashmem driver swap"
 if [ "${LTO:-thin}" != none ]; then
   echo "LTO=$LTO: Rust disabled, dropping rust_binder.ko and swapping in verified C ashmem"
   python3 "$WILD_SCRIPTS/cifs_modules_fix.py" "$PWD" drivers/android/binder/rust_binder.ko
