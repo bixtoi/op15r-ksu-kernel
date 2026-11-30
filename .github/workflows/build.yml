@@ -142,7 +142,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq apksigner zipalign
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -1)
+          export PATH="$BUILD_TOOLS:$PATH"
+          echo "Using Android build-tools: $BUILD_TOOLS"
           source "$GITHUB_WORKSPACE/pins.env"
           RUN_ID=$(gh api "repos/tiann/KernelSU/actions/runs?head_sha=${KSU_PIN}" \
             --jq '.workflow_runs[] | select(.name=="Build Manager" and .conclusion=="success") | .id' | head -1)
