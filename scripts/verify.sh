@@ -70,7 +70,6 @@ for needle, why in [
     (b"susfs", "SUSFS"),
     (b"nomount", "NoMount"),
     (b"baseband_guard", "Baseband Guard"),
-    (b"rekernel", "Re-Kernel"),
     (b"ntsync", "NTSync"),
     (b"me.weishu.kernelsu", "Official KernelSU package"),
     (b"c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6", "Official KernelSU cert hash"),

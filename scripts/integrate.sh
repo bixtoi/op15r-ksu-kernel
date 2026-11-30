@@ -15,10 +15,9 @@ mkdir -p "$WORK"
 cd "$K"
 
 # --------------------------------------------------------------------------------------------------------
-say "1/12 fetch pinned upstreams"
+say "1/11 fetch pinned upstreams"
 clone_at "$KSU_REPO"           "$KROOT/KernelSU"        "$KSU_PIN" full
 clone_at "$SUSFS_REPO"         "$WORK/susfs4ksu"        "$SUSFS_PIN"
-clone_at "$REKERNEL_REPO"      "$WORK/Re-Kernel"        "$REKERNEL_PIN"
 clone_at "$WILD_PATCHES_REPO"  "$WORK/wild-patches"     "$WILD_PATCHES_PIN"
 clone_at "$WILD_GKI_REPO"      "$WORK/wild-gki"         "$WILD_GKI_PIN"
 WILD_SCRIPTS="$WORK/wild-gki/.github/scripts"
@@ -179,34 +178,7 @@ PY
 grep -q 'BBG_ENABLED		\\' include/linux/lsm_count.h || die "lsm_count.h not patched"
 
 # --------------------------------------------------------------------------------------------------------
-say "6/12 Re-Kernel (@ ${REKERNEL_PIN:0:8})"
-bash "$WORK/Re-Kernel/Integrate/patches.sh" || true
-[ -f drivers/rekernel/rekernel.c ] || die "Re-Kernel driver files not copied"
-# Fix Clang -Werror,-Wformat / -Wformat-extra-args in upstream Re-Kernel rekernel.c
-python3 - drivers/rekernel/rekernel.c <<'PY'
-import sys
-p = sys.argv[1]; s = open(p, encoding="utf-8").read()
-reps = [
-    ('seq_printf(m, "%d\\n", netlink_unit);', 'seq_printf(m, "%lu\\n", netlink_unit);'),
-    ('pr_info("Created Re:Kernel server! NETLINK UNIT: %d\\n", netlink_unit);', 'pr_info("Created Re:Kernel server! NETLINK UNIT: %lu\\n", netlink_unit);'),
-    ('sprintf(buff, "%d", netlink_unit);', 'sprintf(buff, "%lu", netlink_unit);'),
-    (', task_uid(dst).val, rpc_type[type], -1);', ', task_uid(dst).val);'),
-]
-for old, new in reps:
-    if old not in s:
-        sys.exit(f"drivers/rekernel/rekernel.c: anchor missing: {old}")
-    s = s.replace(old, new, 1)
-open(p, "w", encoding="utf-8").write(s)
-print("rekernel.c: fixed -Werror,-Wformat & -Wformat-extra-args")
-PY
-grep -q 'drivers/rekernel/Kconfig' drivers/Kconfig || die "Re-Kernel Kconfig hook missing"
-grep -q 'rekernel/' drivers/Makefile || die "Re-Kernel Makefile hook missing"
-grep -q 'rekernel_binder_transaction' drivers/android/binder.c || die "Re-Kernel binder.c hook missing"
-grep -q 'rekernel_report' kernel/signal.c || die "Re-Kernel signal.c hook missing"
-need_symbol REKERNEL
-
-# --------------------------------------------------------------------------------------------------------
-say "7/12 NTSync"
+say "6/11 NTSync"
 rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
 apply_patch "$WP/ntsync/ntsync_compat_android16-6.12.patch"
 apply_patch "$WP/ntsync/ntsync_base.patch"
@@ -242,7 +214,7 @@ hide = (
     "CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT "
     "CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS "
     "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP "
-    "CONFIG_NOMOUNT CONFIG_REKERNEL"
+    "CONFIG_NOMOUNT"
 )
 if old not in s:
     sys.exit("kernel/Makefile: CONFIG_FAKE_DISABLE anchor missing after fake_config.patch")

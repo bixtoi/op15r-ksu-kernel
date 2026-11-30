@@ -24,7 +24,7 @@ PATCH_VBMETA_FLAG=auto;
 
 ui_print " ";
 ui_print "Official KernelSU ThinLTO Kernel (OnePlus 15R / CPH2767)";
-ui_print "Linux 6.12.69 - SUSFS, NoMount, BBG, Re-Kernel, NTSync, sched_ext, BBRv3";
+ui_print "Linux 6.12.69 - SUSFS, NoMount, BBG, NTSync, MGLRU, BBRv3";
 ui_print "Manager: Official KernelSU (me.weishu.kernelsu)";
 ui_print " ";
 

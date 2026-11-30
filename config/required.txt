@@ -18,18 +18,15 @@ CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
 CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
 CONFIG_KSU_SUSFS_SUS_MAP=y
 
-# ---- Systemless mount, partition protection, freezer unfreeze, sync ------------------------------------
+# ---- Systemless mount, partition protection, sync ------------------------------------------------------
 CONFIG_NOMOUNT=y
 CONFIG_BBG=y
 CONFIG_BPF_LSM=y
-CONFIG_REKERNEL=y
-CONFIG_REKERNEL_NETWORK=n
 CONFIG_NTSYNC=y
 
-# ---- Memory (MGLRU) & Extensible Scheduler (sched_ext) — stock OnePlus ZRAM left untouched -------------
+# ---- Memory (MGLRU) — stock OnePlus ZRAM left untouched ------------------------------------------------
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
-CONFIG_SCHED_CLASS_EXT=y
 
 # ---- OverlayFS, TMPFS xattr / POSIX ACL (metamodules, Mountify), Kallsyms ------------------------------
 CONFIG_OVERLAY_FS=y

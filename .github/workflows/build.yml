@@ -121,7 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      - name: Integrate Official KernelSU, SUSFS, NoMount, BBG, Re-Kernel, NTSync, BBRv3, fake_config, C ashmem, tuning
+      - name: Integrate Official KernelSU, SUSFS, NoMount, BBG, NTSync, BBRv3, fake_config, C ashmem, tuning
         run: bash scripts/integrate.sh
 
       - name: Verify official KernelSU manager APK certificate matches kernel
@@ -249,7 +249,7 @@ jobs:
             echo "- **Kernel Base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69)"
             echo "- **LTO:** \`$LTO\` (stock OnePlus ZRAM/RAM Expansion untouched)"
             echo "- **Root:** Official \`tiann/KernelSU\` built-in @ \`${KSU_PIN:0:8}\` (shipped with \`$(basename "$MANAGER_APK")\`)"
-            echo "- **Features:** SUSFS (logging OFF), NoMount \`v2.3.1\`, Baseband Guard, Re-Kernel, NTSync, MGLRU, \`sched_ext\`, BBRv3/BBR + full net stack, NTFS3/exFAT/Btrfs, \`/proc/config.gz\` stealth masking, Unicode bypass fix, WildKernels 18-patch tuning."
+            echo "- **Features:** SUSFS (logging OFF), NoMount \`v2.3.1\`, Baseband Guard, NTSync, MGLRU, BBRv3/BBR + full net stack, NTFS3/exFAT/Btrfs, \`/proc/config.gz\` stealth masking, Unicode bypass fix, WildKernels 18-patch tuning."
             echo
             echo "### Verification Summary"
             echo '```'
