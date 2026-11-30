@@ -211,7 +211,10 @@ if [ "${WITH_BBRV3:-true}" = true ]; then
   BBR3_PATCH="$WP/bbrv3/0001-net-tcp-backport-BBRv3-to-android16-6.12.patch"
   if [ -f "$BBR3_PATCH" ] && patch -p1 --dry-run --batch -F3 < "$BBR3_PATCH" >/dev/null 2>&1; then
     apply_patch "$BBR3_PATCH" -F3
-    echo "BBRv3 patch applied cleanly"
+    # Fix upstream WildKernels BBRv3 Kconfig typo: `default "bbr3" if DEFAULT_BBR` -> `DEFAULT_BBR3`
+    sed -i 's/default "bbr3" if DEFAULT_BBR$/default "bbr3" if DEFAULT_BBR3/' net/ipv4/Kconfig
+    grep -q 'default "bbr3" if DEFAULT_BBR3' net/ipv4/Kconfig || die "BBRv3 Kconfig default line not fixed"
+    echo "BBRv3 patch applied cleanly (DEFAULT_BBR3 Kconfig typo fixed)"
   else
     echo "::warning::BBRv3 android16-6.12 patch did not apply cleanly to 6.12.69; falling back to stock BBR"
   fi

@@ -40,14 +40,18 @@ if grep -qx 'TCP_CONG_BBR3' "$WORK/kconfig-symbols.txt"; then
   echo "TCP congestion control: BBRv3 detected -> setting CONFIG_TCP_CONG_BBR3=y as default"
   bash scripts/config --file "$DEFCONFIG" --enable CONFIG_TCP_CONG_BBR3
   if grep -qx 'DEFAULT_BBR3' "$WORK/kconfig-symbols.txt"; then
+    bash scripts/config --file "$DEFCONFIG" --disable CONFIG_DEFAULT_CUBIC
+    bash scripts/config --file "$DEFCONFIG" --disable CONFIG_DEFAULT_BBR
     bash scripts/config --file "$DEFCONFIG" --enable CONFIG_DEFAULT_BBR3
     bash scripts/config --file "$DEFCONFIG" --set-str CONFIG_DEFAULT_TCP_CONG "bbr3"
   else
+    bash scripts/config --file "$DEFCONFIG" --disable CONFIG_DEFAULT_CUBIC
     bash scripts/config --file "$DEFCONFIG" --enable CONFIG_DEFAULT_BBR
     bash scripts/config --file "$DEFCONFIG" --set-str CONFIG_DEFAULT_TCP_CONG "bbr"
   fi
 else
   echo "TCP congestion control: using stock BBR as default"
+  bash scripts/config --file "$DEFCONFIG" --disable CONFIG_DEFAULT_CUBIC
   bash scripts/config --file "$DEFCONFIG" --enable CONFIG_DEFAULT_BBR
   bash scripts/config --file "$DEFCONFIG" --set-str CONFIG_DEFAULT_TCP_CONG "bbr"
 fi

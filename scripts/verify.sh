@@ -38,6 +38,9 @@ want="CONFIG_LTO_CLANG_$(echo "$LTO" | tr a-z A-Z)=y"
 [ "$LTO" = none ] && want="CONFIG_LTO_NONE=y"
 grep -qx "$want" "$CFG" && echo "ok: $want" || bad "$want not in final config ($(grep -E '^CONFIG_LTO' "$CFG" | tr '\n' ' '))"
 grep -E '^CONFIG_(TCP_CONG_BBR|DEFAULT_BBR|DEFAULT_TCP_CONG)' "$CFG" || true
+if grep -qx 'CONFIG_TCP_CONG_BBR3=y' "$CFG"; then
+  grep -qx 'CONFIG_DEFAULT_TCP_CONG="bbr3"' "$CFG" && echo 'ok: DEFAULT_TCP_CONG="bbr3"' || bad 'BBRv3 enabled but CONFIG_DEFAULT_TCP_CONG is not "bbr3"'
+fi
 
 say "3. LSM order and static slots"
 lsm=$(sed -n 's/^CONFIG_LSM="\(.*\)"/\1/p' "$CFG")

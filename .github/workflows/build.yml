@@ -249,7 +249,7 @@ jobs:
             echo "- **Kernel Base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69)"
             echo "- **LTO:** \`$LTO\` (stock OnePlus ZRAM/RAM Expansion untouched)"
             echo "- **Root:** Official \`tiann/KernelSU\` built-in @ \`${KSU_PIN:0:8}\` (shipped with \`$(basename "$MANAGER_APK")\`)"
-            echo "- **Features:** SUSFS (logging OFF), NoMount \`v2.3.1\`, Baseband Guard, MGLRU, BBRv3/BBR + FQ/FQ_CoDel + IPv6 NAT + TTL/HL, \`/proc/config.gz\` stealth masking, Unicode bypass fix, WildKernels 18-patch tuning."
+            echo "- **Features:** SUSFS (logging OFF), NoMount \`v2.3.1\`, Baseband Guard, MGLRU, BBRv3 (default) + FQ/FQ_CoDel, \`/proc/config.gz\` stealth masking, Unicode bypass fix, WildKernels 18-patch tuning."
             echo
             echo "### Verification Summary"
             echo '```'
