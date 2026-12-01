@@ -318,9 +318,13 @@ elif [ "$RUST_KEPT" = true ]; then
   # then linked as ordinary objects (like assembly), never merged with C, and BTF stays clean.
   # Fix for (a): fall back to genksyms; Rust exports get their CRC from rust/exports.c (`extern int sym`).
   # Vendor modules already load through the CRC bypass in configure.sh, as with every LTO build.
-  python3 - init/Kconfig scripts/Makefile.build rust/Makefile <<'PY'
+  # Also turn off rustc's function merging: with kCFI, two identical Rust functions of different types would
+  # be folded into one body carrying a single CFI type hash, and an indirect call to the other one traps.
+  # Later Android common kernels carry this as "kbuild: rust: disable function merging unconditionally";
+  # this tag does not have it yet.
+  python3 - init/Kconfig scripts/Makefile.build rust/Makefile Makefile <<'PY'
 import sys
-kconfig, mkbuild, rustmk = sys.argv[1:4]
+kconfig, mkbuild, rustmk, topmk = sys.argv[1:5]
 
 def edit(path, pairs):
     s = open(path, encoding="utf-8").read()
@@ -346,6 +350,11 @@ edit(rustmk, [
      "$(CC) $(filter-out $(CC_FLAGS_LTO) $(CFLAGS_REMOVE_helpers/helpers.o), $(c_flags))"),
     ("ifdef CONFIG_MODVERSIONS\ncmd_gendwarfksyms = ", "ifdef CONFIG_GENDWARFKSYMS\ncmd_gendwarfksyms = "),
 ])
+if "merge-functions" in open(topmk, encoding="utf-8").read():
+    print("Makefile already sets -Zmerge-functions, left alone")
+else:
+    edit(topmk, [("KBUILD_RUSTFLAGS += $(KBUILD_RUSTFLAGS-y)\n",
+                  "KBUILD_RUSTFLAGS += $(KBUILD_RUSTFLAGS-y)\nKBUILD_RUSTFLAGS += -Zmerge-functions=disabled\n")])
 PY
 else
   echo "LTO=$LTO: Kconfig turns Rust off, dropping rust_binder.ko and swapping in the verified C ashmem driver"
