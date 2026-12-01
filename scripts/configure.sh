@@ -89,6 +89,22 @@ sed -i '/bad_version:/{:a;n;/return 0;/{s/return 0;/return 1;/;b};ba}' "$VERSION
 grep -A6 'bad_version:' "$VERSION_C" | grep -q 'return 1;' || die "module CRC bypass was not applied"
 echo "module CRC bypass applied"
 
+# Android only lets unsigned modules import symbols that vendor modules export or that are on the KMI list.
+# The GKI modules shipped in the phone's system_dlkm are signed with Google's build key, which this kernel
+# does not have, so they count as unsigned, and six of them were refused on the phone with "Protected symbol":
+# usbserial, ftdi_sio, cdc-acm, 9pnet_fd, rfcomm, rust_binder. Lift that restriction.
+python3 - kernel/module/main.c <<'PY'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+old = "\tis_vendor_module = !mod->sig_ok;\n"
+new = "\tis_vendor_module = false;\t/* op15r: stock system_dlkm modules are signed with a key this kernel lacks */\n"
+if s.count(old) != 1:
+    sys.exit(f"{p}: is_vendor_module anchor found {s.count(old)} times")
+open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+PY
+grep -q 'is_vendor_module = false;' kernel/module/main.c || die "unsigned-module symbol protection was not lifted"
+echo "unsigned-module symbol protection lifted (stock system_dlkm modules can load)"
+
 say "release string & build banner: report the stock kernel identity"
 # Stock:  6.12.69 + "-android16-6" (Kleaf: BRANCH + KMI_GENERATION) + "-g<sha>-ab<build>" (git + Google build
 # number) + "-4k" (CONFIG_LOCALVERSION). An unstamped Kleaf build puts "-maybe-dirty" where the git part goes;

@@ -36,7 +36,9 @@ Other inputs: `nova_ref` (another commit of Nova's `builtin` branch), `max_image
   app UIDs (10000 and up), and are filtered from `/proc/net/unix`. Compiled in, no module or boot script.
   It does not change the `adb_enabled` setting or system properties, and Android Studio cannot attach a
   debugger to apps on the phone while it is active. `adb shell` keeps working.
-- `ksu_quiet`: `CONFIG_KSU_NOPRINTK`. Turn it off for a build you want to debug root problems with.
+- `ksu_quiet`: `CONFIG_KSU_NOPRINTK`, plus: NoMount's kernel messages and its key-type line, the Baseband Guard
+  banner and its name in the `LSM: initializing` line are not printed, and lines that userspace writes to
+  the kernel log are dropped if they name a root component. Turn it off for a build you want to debug.
 - Stock identity is always on. `STOCK_RELEASE` in `pins.env` is the phone's real stock `uname -r`.
   `STOCK_UTS_TIMESTAMP` is derived (committer time of the stock kernel commit, which is what stamped Kleaf
   builds use) and should be replaced if the real stock `uname -v` is ever captured. With the kernel carrying
@@ -54,7 +56,8 @@ Stock GKI 6.12 ships with **no LTO and Rust on**. The tree's Kconfig refuses Rus
 
 `rust_mode=keep` works around both: Rust objects are compiled to native code exactly as in the non-LTO stock
 build (so they never mix with C in the LTO link and BTF stays clean), and symbol versions fall back to
-genksyms. C code is still fully LTO-optimised. `verify.sh` inspects the `.BTF` section of `vmlinux` and fails
+genksyms. Rust is built without debug info in this mode, because pahole merges all compile units of an LTO
+kernel and can then no longer filter Rust out. C code is still fully LTO-optimised. `verify.sh` inspects the `.BTF` section of `vmlinux` and fails
 the build if any Rust type name is in it. This variant has not been proven on the phone yet.
 
 ## Size limit
@@ -67,7 +70,9 @@ itself is 96 MiB.
 
 The phone loads about 680 vendor and GKI modules that were built against the stock kernel. With LTO the symbol
 CRCs cannot be the stock ones (gendwarfksyms is unavailable), so `configure.sh` makes a CRC mismatch
-non-fatal, removes the protected-exports lists and turns `MODULE_SIG_PROTECT` off. This is the same arrangement
+non-fatal, removes the protected-exports lists, turns `MODULE_SIG_PROTECT` off and lifts Android's rule that
+unsigned modules may only import KMI symbols (without that, six Google-signed `system_dlkm` modules such as
+`usbserial` and `cdc-acm` are refused, because this kernel does not have Google's signing key). This is the same arrangement
 the phone has been running with all of its modules loaded. CFI integer normalisation stays on (asserted), so
 indirect calls between the kernel and stock modules keep matching.
 

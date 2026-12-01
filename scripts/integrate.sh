@@ -221,6 +221,72 @@ PY
 grep -q 'BBG_ENABLED		\\' include/linux/lsm_count.h || die "lsm_count.h not patched"
 
 # --------------------------------------------------------------------------------------------------------
+say "5b/12 quiet kernel log: no line that names a root component"
+# CONFIG_KSU_NOPRINTK silences KernelSU itself. Found on the phone after that: NoMount's own messages and its
+# "Key type nomount registered" line, the Baseband Guard banner, baseband_guard in the "LSM: initializing"
+# line, and lines that userspace writes into the kernel log (the Nova preinit banner, NoMount's boot script).
+# Baseband Guard's messages about a blocked write are kept: those are worth seeing.
+if [ "${WITH_KSU_QUIET:-true}" = true ]; then
+  python3 - "$K" "$KROOT/Baseband-guard/baseband_guard.c" <<'PY'
+import re, sys
+k, bbg = sys.argv[1:3]
+
+def edit(path, pairs, regex=False):
+    s = open(path, encoding="utf-8").read()
+    for old, new, want in pairs:
+        if regex:
+            s, n = re.subn(old, new, s, flags=re.M)
+        else:
+            n = s.count(old)
+            s = s.replace(old, new)
+        if n != want:
+            sys.exit(f"{path}: expected {want} match(es) of {old!r}, found {n}")
+    open(path, "w", encoding="utf-8").write(s)
+    print(f"quiet: patched {path}")
+
+# NoMount: nm_debug / nm_info / nm_warn / nm_err become no-ops (arguments are still type-checked)
+edit(f"{k}/NoMount/kernel/src/nomount.h",
+     [(r'^(#define nm_(?:debug|info|warn|err)\(fmt, \.\.\.\)\s+)printk\(KERN_[A-Z]+ ', r'\1no_printk(', 4)], regex=True)
+
+# keyring core: do not announce NoMount's key type
+edit(f"{k}/security/keys/key.c",
+     [('\tpr_notice("Key type %s registered\\n", ktype->name);\n',
+       '\tif (strcmp(ktype->name, "nomount"))\n\t\tpr_notice("Key type %s registered\\n", ktype->name);\n', 1)])
+
+# LSM core: leave baseband_guard out of the "LSM: initializing lsm=..." boot line
+edit(f"{k}/security/security.c",
+     [('\tfor (lsm = ordered_lsms; *lsm; lsm++)\n\t\tif (is_enabled(*lsm))\n\t\t\tpr_cont("%s%s", first++ == 0 ? "" : ",", (*lsm)->name);\n',
+       '\tfor (lsm = ordered_lsms; *lsm; lsm++)\n\t\tif (is_enabled(*lsm) && strcmp((*lsm)->name, "baseband_guard"))\n\t\t\tpr_cont("%s%s", first++ == 0 ? "" : ",", (*lsm)->name);\n', 1)])
+
+# Baseband Guard: drop the three banner lines printed at boot
+edit(bbg, [('pr_info("baseband_guard power by', 'no_printk("baseband_guard power by', 1),
+           ('pr_info("baseband_guard repo:', 'no_printk("baseband_guard repo:', 1),
+           ('pr_info("baseband_guard version:', 'no_printk("baseband_guard version:', 1)])
+
+# /dev/kmsg: drop lines written by userspace that name a root component
+edit(f"{k}/kernel/printk/printk.c",
+     [('\tdevkmsg_emit(facility, level, "%s", line);\n\tkfree(buf);\n\treturn ret;\n',
+       '\t{\n'
+       '\t\t/* op15r: userspace log lines naming a root component are not recorded */\n'
+       '\t\tstatic const char *const hide[] = {\n'
+       '\t\t\t"ksu_preinit", "KernelSU", "kernelsu", "SukiSU", "sukisu",\n'
+       '\t\t\t"nomount", "NoMount", "susfs", "SUSFS", "zygisk",\n'
+       '\t\t};\n'
+       '\t\tsize_t i;\n\n'
+       '\t\tfor (i = 0; i < ARRAY_SIZE(hide); i++) {\n'
+       '\t\t\tif (strstr(line, hide[i])) {\n'
+       '\t\t\t\tkfree(buf);\n'
+       '\t\t\t\treturn ret;\n'
+       '\t\t\t}\n'
+       '\t\t}\n'
+       '\t}\n'
+       '\tdevkmsg_emit(facility, level, "%s", line);\n\tkfree(buf);\n\treturn ret;\n', 1)])
+PY
+else
+  echo "skipped (WITH_KSU_QUIET=false)"
+fi
+
+# --------------------------------------------------------------------------------------------------------
 say "6/12 NTSync (Wine / Winlator / GameHub synchronisation primitives)"
 if [ "${WITH_NTSYNC:-true}" = true ]; then
   rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
@@ -322,9 +388,12 @@ elif [ "$RUST_KEPT" = true ]; then
   # be folded into one body carrying a single CFI type hash, and an indirect call to the other one traps.
   # Later Android common kernels carry this as "kbuild: rust: disable function merging unconditionally";
   # this tag does not have it yet.
-  python3 - init/Kconfig scripts/Makefile.build rust/Makefile Makefile <<'PY'
+  # And emit no debug info for Rust: for an LTO-built vmlinux pahole merges all compile units, so its
+  # --lang_exclude=rust cannot keep Rust types out of BTF even when the Rust objects are native. The first
+  # build of this mode put 5265 Rust names into .BTF (+3.8 MiB, and a BTF the kernel refuses to parse).
+  python3 - init/Kconfig scripts/Makefile.build rust/Makefile Makefile scripts/Makefile.debug <<'PY'
 import sys
-kconfig, mkbuild, rustmk, topmk = sys.argv[1:5]
+kconfig, mkbuild, rustmk, topmk, dbgmk = sys.argv[1:6]
 
 def edit(path, pairs):
     s = open(path, encoding="utf-8").read()
@@ -355,6 +424,8 @@ if "merge-functions" in open(topmk, encoding="utf-8").read():
 else:
     edit(topmk, [("KBUILD_RUSTFLAGS += $(KBUILD_RUSTFLAGS-y)\n",
                   "KBUILD_RUSTFLAGS += $(KBUILD_RUSTFLAGS-y)\nKBUILD_RUSTFLAGS += -Zmerge-functions=disabled\n")])
+edit(dbgmk, [("DEBUG_RUSTFLAGS\t+= -Cdebuginfo=1\n", "DEBUG_RUSTFLAGS\t+= -Cdebuginfo=0\n"),
+             ("DEBUG_RUSTFLAGS\t+= -Cdebuginfo=2\n", "DEBUG_RUSTFLAGS\t+= -Cdebuginfo=0\n")])
 PY
 else
   echo "LTO=$LTO: Kconfig turns Rust off, dropping rust_binder.ko and swapping in the verified C ashmem driver"
