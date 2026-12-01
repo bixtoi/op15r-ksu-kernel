@@ -243,6 +243,23 @@ jobs:
           cp bazel-bin/common/kernel_aarch64/Image "$WORK/raw/Image"
           ls -la bazel-bin/common/kernel_aarch64/ | sed -n '1,60p'   # sed reads everything: no SIGPIPE under pipefail
 
+      - name: Size report (where the Image bytes go; never fails the build)
+        if: always() && inputs.stage != 'dry-run'
+        working-directory: ${{ env.KROOT }}
+        run: |
+          set +e
+          mkdir -p "$OUT"
+          NM=$(ls -d prebuilts/clang/host/linux-x86/clang-*/bin/llvm-nm 2>/dev/null | sort | tail -n 1)
+          V=$(find -L bazel-bin/common/kernel_aarch64 -maxdepth 1 -name vmlinux 2>/dev/null | sort | tail -n 1)
+          if [ -x "$NM" ] && [ -n "$V" ]; then
+            "$(dirname "$NM")/llvm-readelf" -S -W "$V" > "$WORK/sections.txt"
+            "$NM" -S --defined-only "$V" > "$WORK/nm.txt"
+            python3 -I "$GITHUB_WORKSPACE/scripts/size-report.py" "$WORK/sections.txt" "$WORK/nm.txt" 2>&1 | tee "$OUT/size-report.txt"
+          else
+            echo "no llvm-nm or no vmlinux, size report skipped"
+          fi
+          exit 0
+
       - name: Image size safety gate (OnePlus 15R bootloader limit)
         if: inputs.stage != 'dry-run'
         env:
