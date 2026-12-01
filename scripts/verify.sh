@@ -76,19 +76,30 @@ fi
 
 say "4. Image contents: release string, Nova manager identity, embedded /proc/config.gz"
 WANT_NTSYNC=0; [ "${WITH_NTSYNC:-true}" = true ] && WANT_NTSYNC=1
-python3 -I - "$IMG" "$STOCK_RELEASE" "$NOVA_CERT_SHA256" "${NOVA_PIN:0:8}" "$WANT_NTSYNC" "$OUT/proc-config.embedded.txt" "$OUT/proc-config.expected.txt" <<'PY' || fail=1
+WANT_HIDE_ADB=0; [ "${WITH_HIDE_ADB:-true}" = true ] && WANT_HIDE_ADB=1
+python3 -I - "$IMG" "$STOCK_RELEASE" "$NOVA_CERT_SHA256" "${NOVA_PIN:0:8}" "$WANT_NTSYNC" "$OUT/proc-config.embedded.txt" "$OUT/proc-config.expected.txt" "$STOCK_UTS_TIMESTAMP" "$WANT_HIDE_ADB" <<'PY' || fail=1
 import gzip, re, sys
 img = open(sys.argv[1], "rb").read()
-stock, cert, short, want_ntsync, emb_out, expected = sys.argv[2:8]
+stock, cert, short, want_ntsync, emb_out, expected, stock_ts, want_hide_adb = sys.argv[2:10]
 ok = True
 m = re.search(rb"Linux version (6\.\S+)", img)
 rel = m.group(1).decode() if m else None
 print("built release :", rel)
 print("stock release :", stock)
-if not (rel or "").startswith("6.12.69-android16-6"):
-    print("FAIL: release string does not start with 6.12.69-android16-6"); ok = False
-elif rel != stock:
-    print("NOTE: release differs from stock (SUSFS spoofs uname at runtime; modules load through the CRC bypass)")
+if rel != stock:
+    print("FAIL: built release string is not the stock release string"); ok = False
+else:
+    print("release string == stock        ok")
+b = re.search(rb"Linux version 6\.[ -~]*", img)
+banner = b.group(0).decode() if b else ""
+print("banner        :", banner)
+want_v = "#1 SMP PREEMPT " + stock_ts
+if want_v.encode() in img:
+    print("uname -v (stock-derived)       ok (" + want_v + ")")
+else:
+    print("FAIL: Image does not carry '" + want_v + "'"); ok = False
+if "1970" in banner:
+    print("FAIL: build banner still shows the 1970 placeholder date"); ok = False
 
 needles = [
     (b"susfs", "SUSFS"),
@@ -99,6 +110,8 @@ needles = [
 ]
 if want_ntsync == "1":
     needles.append((b"ntsync", "NTSync"))
+if want_hide_adb == "1":
+    needles.append((b"jdwp-control", "ADB/JDWP socket hiding"))
 for needle, why in needles:
     c = img.count(needle)
     print(f"{why:30s} {'ok' if c else 'MISSING'} ({c} hits)")

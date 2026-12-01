@@ -4,7 +4,8 @@ set -u
 
 echo "=== KERNEL ==="
 cat /proc/version
-echo "uname -r (SUSFS may spoof this): $(uname -r)"
+echo "uname -r: $(uname -r)   uname -v: $(uname -v)"
+echo "(both must equal the first line above; if not, a module is still spoofing uname at runtime)"
 echo "=== DEVICE ==="
 echo "Model: $(getprop ro.product.model) | Build: $(getprop ro.build.display.id) | Slot: $(getprop ro.boot.slot_suffix)"
 echo "=== ROOT ==="

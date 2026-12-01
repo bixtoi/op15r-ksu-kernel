@@ -10,7 +10,7 @@ still builds the official tiann/KernelSU variant.
 | Area | Content |
 |---|---|
 | Root | SukiSU Nova, Forgejo `builtin` branch, built in. KPM on. Only the official Nova manager signing key is trusted (upstream also trusts four other keys, one of them a public dummy keystore). |
-| Hiding | SUSFS (`gki-android16-6.12`), logging off. NoMount v2.3.1. Unicode bypass fix. `/proc/config.gz` has every root-related line removed. |
+| Hiding | SUSFS (`gki-android16-6.12`), logging off. NoMount v2.3.1. Unicode bypass fix. `/proc/config.gz` has every root-related line removed. The kernel reports the stock release string and build date by itself (`uname -r`, `uname -v`, `/proc/version`, module vermagic). ADB / JDWP sockets are hidden from apps. KernelSU prints nothing to dmesg. |
 | Protection | Baseband Guard LSM (blocks writes to modem / bootloader partitions). |
 | Network | BBRv3 as default congestion control, CUBIC and BBRv1 selectable, `fq_codel` as default qdisc, `fq` available, WireGuard. |
 | Memory | MGLRU on. Stock OnePlus zram module and its settings are not touched. |
@@ -28,7 +28,20 @@ still builds the official tiann/KernelSU variant.
 | `thin` / `full` | `keep` | **Experimental.** Rust is kept together with LTO. See below. |
 
 Other inputs: `nova_ref` (another commit of Nova's `builtin` branch), `max_image_mib` (bootloader size gate,
-47.0), `ntsync`, `bbrv3`, `tuning`, `unicode`.
+47.0), `hide_adb`, `ksu_quiet`, `ntsync`, `bbrv3`, `tuning`, `unicode`.
+
+### Stealth switches
+
+- `hide_adb`: `/dev/socket/adbd` and the `@jdwp-control` socket cannot be listed, looked up or connected to by
+  app UIDs (10000 and up), and are filtered from `/proc/net/unix`. Compiled in, no module or boot script.
+  It does not change the `adb_enabled` setting or system properties, and Android Studio cannot attach a
+  debugger to apps on the phone while it is active. `adb shell` keeps working.
+- `ksu_quiet`: `CONFIG_KSU_NOPRINTK`. Turn it off for a build you want to debug root problems with.
+- Stock identity is always on. `STOCK_RELEASE` in `pins.env` is the phone's real stock `uname -r`.
+  `STOCK_UTS_TIMESTAMP` is derived (committer time of the stock kernel commit, which is what stamped Kleaf
+  builds use) and should be replaced if the real stock `uname -v` is ever captured. With the kernel carrying
+  these strings, turn runtime uname spoofing off in the SUSFS companion module (or set it to the same values):
+  a spoof with a made-up release string is worse than none.
 
 ### Why Rust and LTO normally exclude each other
 

@@ -89,9 +89,35 @@ sed -i '/bad_version:/{:a;n;/return 0;/{s/return 0;/return 1;/;b};ba}' "$VERSION
 grep -A6 'bad_version:' "$VERSION_C" | grep -q 'return 1;' || die "module CRC bypass was not applied"
 echo "module CRC bypass applied"
 
-say "release string & host toolchain"
+say "release string & build banner: report the stock kernel identity"
+# Stock:  6.12.69 + "-android16-6" (Kleaf: BRANCH + KMI_GENERATION) + "-g<sha>-ab<build>" (git + Google build
+# number) + "-4k" (CONFIG_LOCALVERSION). An unstamped Kleaf build puts "-maybe-dirty" where the git part goes;
+# put the stock value there instead, so uname -r, /proc/version and module vermagic are the stock strings
+# without any runtime spoofing.
 sed -i 's/-dirty//' scripts/setlocalversion
-[ -f ../build/kernel/kleaf/impl/stamp.bzl ] && sed -i '/stable_scmversion_cmd/s/-maybe-dirty//g' ../build/kernel/kleaf/impl/stamp.bzl || true
+STAMP=../build/kernel/kleaf/impl/stamp.bzl
+[ -f "$STAMP" ] || die "$STAMP not found"
+ANCHOR="stable_scmversion_cmd = \"echo '-maybe-dirty'\""
+[ "$(grep -cF "$ANCHOR" "$STAMP")" = 1 ] || die "stamp.bzl: unstamped scmversion anchor moved"
+[[ "${STOCK_SCMVERSION:?}" =~ ^-g[0-9a-f]{12}-ab[0-9]+$ ]] || die "STOCK_SCMVERSION has an unexpected shape: $STOCK_SCMVERSION"
+sed -i "s/echo '-maybe-dirty'/echo '${STOCK_SCMVERSION}'/" "$STAMP"
+grep -qF "stable_scmversion_cmd = \"echo '${STOCK_SCMVERSION}'\"" "$STAMP" || die "stamp.bzl: stock scmversion not applied"
+echo "kernel release will be: $STOCK_RELEASE"
+
+# `uname -v`: an unstamped build says "Thu Jan  1 00:00:00 UTC 1970". Use the stock build's timestamp.
+TS_ANCHOR='build-timestamp = $(or $(KBUILD_BUILD_TIMESTAMP), $(build-timestamp-auto))'
+[ "$(grep -cxF "$TS_ANCHOR" init/Makefile)" = 1 ] || die "init/Makefile: build-timestamp anchor moved"
+[[ "${STOCK_UTS_TIMESTAMP:?}" =~ ^[A-Za-z0-9\ :]+$ ]] || die "STOCK_UTS_TIMESTAMP has unexpected characters"
+python3 - init/Makefile "$TS_ANCHOR" "build-timestamp = ${STOCK_UTS_TIMESTAMP}" <<'PY'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if s.count(old + "\n") != 1:
+    sys.exit("init/Makefile: build-timestamp anchor not found exactly once")
+open(p, "w", encoding="utf-8").write(s.replace(old + "\n", new + "\n", 1))
+PY
+grep -qxF "build-timestamp = ${STOCK_UTS_TIMESTAMP}" init/Makefile || die "init/Makefile: stock build timestamp not applied"
+echo "uname -v will be: #1 SMP PREEMPT $STOCK_UTS_TIMESTAMP"
 
 if [ -f tools/bpf/resolve_btfids/Makefile ]; then
   echo 'override KBUILD_HOSTLDFLAGS += --sysroot=/' >> tools/bpf/resolve_btfids/Makefile

@@ -81,6 +81,7 @@ required_config() {
     echo
     echo "# ---- added by scripts/lib.sh required_config from the workflow switches ----"
     if [ "${WITH_NTSYNC:-true}" = true ]; then echo "CONFIG_NTSYNC=y"; fi
+    if [ "${WITH_KSU_QUIET:-true}" = true ]; then echo "CONFIG_KSU_NOPRINTK=y"; else echo "CONFIG_KSU_NOPRINTK=n"; fi
     if rust_kept; then
       echo "CONFIG_RUST=y"
       echo "CONFIG_ANDROID_BINDER_IPC_RUST=m"

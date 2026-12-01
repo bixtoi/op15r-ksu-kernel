@@ -12,6 +12,8 @@
 #   FULL_LTO_INLINE  link-time inline threshold for LTO=full, or "default" for LLVM's own threshold
 #   NOVA_PIN_OVERRIDE  full 40-char sha of another commit on Nova's builtin branch
 #   WITH_NTSYNC / WITH_BBRV3 / WITH_TUNING / WITH_UNICODE   true | false
+#   WITH_HIDE_ADB    true | false   hide /dev/socket/adbd and @jdwp-control from app UIDs (in-kernel, no module)
+#   WITH_KSU_QUIET   true | false   CONFIG_KSU_NOPRINTK (handled by required_config in lib.sh)
 #
 # Order matters: SUSFS first (modifies fs/ and include/linux/), then NoMount, Baseband Guard, the rest.
 set -euo pipefail
@@ -166,6 +168,17 @@ for sym in $(grep -rhoE '\bksu_[a-z0-9_]+\(' fs kernel include/linux drivers/inp
   grep -rqE "\b${sym}\b" "$NOVA/kernel" || { echo "UNRESOLVED: $sym called by SUSFS hooks but missing from Nova"; missing=1; }
 done
 [ "$missing" = 0 ] || die "Nova does not provide every hook SUSFS calls"
+
+# --------------------------------------------------------------------------------------------------------
+say "3b/12 ADB / JDWP socket hiding for app UIDs (needs the SUSFS helpers just installed)"
+# Same patch program that built and ran in op15r-nova-esports against this exact tree and SUSFS pin.
+# Compiled in and always active for UIDs >= 10000: no module, no boot script, no runtime switch.
+if [ "${WITH_HIDE_ADB:-true}" = true ]; then
+  python3 "$HERE/scripts/apply-hide-adb-jdwp.py" "$PWD"
+  grep -q 'susfs_is_hidden_adb_jdwp_addr' net/unix/af_unix.c || die "ADB/JDWP hiding not present in af_unix.c"
+else
+  echo "skipped (WITH_HIDE_ADB=false)"
+fi
 
 # --------------------------------------------------------------------------------------------------------
 say "4/12 NoMount (stable v2.3.1 @ ${NOMOUNT_PIN:0:8})"

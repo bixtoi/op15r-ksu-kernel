@@ -34,6 +34,14 @@ on:
         description: "Hard Image image_size ceiling in MiB (OnePlus 15R bootloader safety gate)"
         type: string
         default: "47.0"
+      hide_adb:
+        description: "Hide /dev/socket/adbd and @jdwp-control from apps (breaks Android Studio debugging on this phone)"
+        type: boolean
+        default: true
+      ksu_quiet:
+        description: "CONFIG_KSU_NOPRINTK: no KernelSU lines in dmesg (turn off when debugging root problems)"
+        type: boolean
+        default: true
       ntsync:
         description: "Build NTSync (/dev/ntsync for Winlator / GameHub)"
         type: boolean
@@ -71,6 +79,8 @@ env:
   NOVA_PIN_OVERRIDE: ${{ inputs.nova_ref }}
   FULL_LTO_INLINE: ${{ inputs.full_lto_inline }}
   WITH_NTSYNC: ${{ inputs.ntsync }}
+  WITH_HIDE_ADB: ${{ inputs.hide_adb }}
+  WITH_KSU_QUIET: ${{ inputs.ksu_quiet }}
   WITH_BBRV3: ${{ inputs.bbrv3 }}
   WITH_TUNING: ${{ inputs.tuning }}
   WITH_UNICODE: ${{ inputs.unicode }}
@@ -179,7 +189,7 @@ jobs:
           echo "MANAGER_VERSION_CODE=$MCODE" >> "$GITHUB_ENV"
           echo "MANAGER_VERSION_NAME=$MNAME" >> "$GITHUB_ENV"
 
-      - name: Integrate SukiSU Nova, SUSFS, NoMount, BBG, NTSync, BBRv3, config stealth, Rust/LTO handling, tuning
+      - name: Integrate SukiSU Nova, SUSFS, ADB/JDWP hiding, NoMount, BBG, NTSync, BBRv3, config stealth, Rust/LTO handling, tuning
         run: bash scripts/integrate.sh
 
       - name: Verify SukiSU Nova manager APK certificate matches kernel
@@ -198,7 +208,7 @@ jobs:
           echo "KSU_KERNEL_VERSION=$KVER" >> "$GITHUB_ENV"
           cp "$MANAGER_APK" "$OUT/"
 
-      - name: Configure (defconfig, vendor module compatibility, release string)
+      - name: Configure (defconfig, vendor module compatibility, stock release string and build banner)
         run: bash scripts/configure.sh
 
       - name: Upload integration diff (for review)
@@ -313,7 +323,8 @@ jobs:
             echo "- **Kernel base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69), stock AutoFDO profile"
             echo "- **LTO:** \`$LTO\` (Rust mode \`$RUST_MODE\`; full-LTO inline threshold \`${FULL_LTO_INLINE}\` applies to lto=full only)"
             echo "- **Root:** SukiSU Nova Forgejo \`builtin\` @ \`${NOVA_SHORT}\`, reports \`${KSU_KERNEL_VERSION}\`, KPM enabled, official Nova signing key only, shipped with \`$(basename "$MANAGER_APK")\`"
-            echo "- **Features:** SUSFS (logging off), NoMount \`v2.3.1\`, Baseband Guard, NTSync (\`$WITH_NTSYNC\`), MGLRU, BBRv3 default + fq_codel default qdisc, \`/proc/config.gz\` with every root symbol removed, Unicode bypass fix, WildKernels 18-patch tuning (\`$WITH_TUNING\`)"
+            echo "- **Features:** SUSFS (logging off), NoMount \`v2.3.1\`, Baseband Guard, NTSync (\`$WITH_NTSYNC\`), MGLRU, BBRv3 default + fq_codel default qdisc, Unicode bypass fix, WildKernels 18-patch tuning (\`$WITH_TUNING\`)"
+            echo "- **Stealth:** reports the stock release \`$STOCK_RELEASE\` and build date by itself, \`/proc/config.gz\` with every root symbol removed, ADB/JDWP socket hiding (\`$WITH_HIDE_ADB\`), silent KernelSU log (\`$WITH_KSU_QUIET\`)"
             echo
             echo "| Component | Pinned commit |"
             echo "|---|---|"

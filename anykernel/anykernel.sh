@@ -28,6 +28,7 @@ ui_print " ";
 ui_print "SukiSU Nova Kernel (OnePlus 15R / CPH2767)";
 ui_print "Linux 6.12.69 - build @VARIANT@";
 ui_print "Nova @KSUVER@ + KPM, SUSFS, NoMount, BBG, MGLRU, BBRv3";
+ui_print "Reports stock kernel name; ADB sockets hidden from apps";
 ui_print "Manager: SukiSU Nova (com.sukisu.nova), official key only";
 ui_print " ";
 
