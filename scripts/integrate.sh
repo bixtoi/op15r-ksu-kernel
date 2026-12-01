@@ -14,6 +14,8 @@
 #   WITH_NTSYNC / WITH_BBRV3 / WITH_TUNING / WITH_UNICODE   true | false
 #   WITH_HIDE_ADB    true | false   hide /dev/socket/adbd and @jdwp-control from app UIDs (in-kernel, no module)
 #   WITH_KSU_QUIET   true | false   CONFIG_KSU_NOPRINTK (handled by required_config in lib.sh)
+#   WITH_QUIET_EXTRA true | false   also silence NoMount, the BBG banner, the LSM name and userspace log lines
+#                                   (default false: not yet proven to boot on the phone)
 #
 # Order matters: SUSFS first (modifies fs/ and include/linux/), then NoMount, Baseband Guard, the rest.
 set -euo pipefail
@@ -226,7 +228,7 @@ say "5b/12 quiet kernel log: no line that names a root component"
 # "Key type nomount registered" line, the Baseband Guard banner, baseband_guard in the "LSM: initializing"
 # line, and lines that userspace writes into the kernel log (the Nova preinit banner, NoMount's boot script).
 # Baseband Guard's messages about a blocked write are kept: those are worth seeing.
-if [ "${WITH_KSU_QUIET:-true}" = true ]; then
+if [ "${WITH_QUIET_EXTRA:-false}" = true ]; then
   python3 - "$K" "$KROOT/Baseband-guard/baseband_guard.c" <<'PY'
 import re, sys
 k, bbg = sys.argv[1:3]
@@ -283,7 +285,7 @@ edit(f"{k}/kernel/printk/printk.c",
        '\tdevkmsg_emit(facility, level, "%s", line);\n\tkfree(buf);\n\treturn ret;\n', 1)])
 PY
 else
-  echo "skipped (WITH_KSU_QUIET=false)"
+  echo "skipped (WITH_QUIET_EXTRA=false)"
 fi
 
 # --------------------------------------------------------------------------------------------------------

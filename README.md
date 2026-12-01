@@ -36,9 +36,10 @@ Other inputs: `nova_ref` (another commit of Nova's `builtin` branch), `max_image
   app UIDs (10000 and up), and are filtered from `/proc/net/unix`. Compiled in, no module or boot script.
   It does not change the `adb_enabled` setting or system properties, and Android Studio cannot attach a
   debugger to apps on the phone while it is active. `adb shell` keeps working.
-- `ksu_quiet`: `CONFIG_KSU_NOPRINTK`, plus: NoMount's kernel messages and its key-type line, the Baseband Guard
-  banner and its name in the `LSM: initializing` line are not printed, and lines that userspace writes to
-  the kernel log are dropped if they name a root component. Turn it off for a build you want to debug.
+- `ksu_quiet`: `CONFIG_KSU_NOPRINTK`. Turn it off for a build you want to debug root problems with.
+- `quiet_extra` (default off, see "Boot results on the phone"): NoMount's kernel messages and its key-type
+  line, the Baseband Guard banner and its name in the `LSM: initializing` line are not printed, and lines
+  that userspace writes to the kernel log are dropped if they name a root component.
 - Stock identity is always on. `STOCK_RELEASE` in `pins.env` is the phone's real stock `uname -r`.
   `STOCK_UTS_TIMESTAMP` is derived (committer time of the stock kernel commit, which is what stamped Kleaf
   builds use) and should be replaced if the real stock `uname -v` is ever captured. With the kernel carrying
@@ -70,11 +71,25 @@ itself is 96 MiB.
 
 The phone loads about 680 vendor and GKI modules that were built against the stock kernel. With LTO the symbol
 CRCs cannot be the stock ones (gendwarfksyms is unavailable), so `configure.sh` makes a CRC mismatch
-non-fatal, removes the protected-exports lists, turns `MODULE_SIG_PROTECT` off and lifts Android's rule that
-unsigned modules may only import KMI symbols (without that, six Google-signed `system_dlkm` modules such as
-`usbserial` and `cdc-acm` are refused, because this kernel does not have Google's signing key). This is the same arrangement
+non-fatal, removes the protected-exports lists and turns `MODULE_SIG_PROTECT` off. Android's rule that
+unsigned modules may only import KMI symbols stays in force by default, so six Google-signed `system_dlkm`
+modules are refused (`usbserial`, `ftdi_sio`, `cdc-acm`, `9pnet_fd`, `rfcomm`, `rust_binder`): this kernel
+does not have Google's signing key. `module_unprotect` (default off) lifts the rule for all of them or for
+all except `rust_binder`; see "Boot results on the phone". This is the same arrangement
 the phone has been running with all of its modules loaded. CFI integer normalisation stays on (asserted), so
 indirect calls between the kernel and stock modules keep matching.
+
+## Boot results on the phone (2026-12-01)
+
+| Build | Recipe | Result |
+|---|---|---|
+| H | `lto=none`, stealth additions, `quiet_extra` off, `module_unprotect` off | Boots. Full on-device audit passed. |
+| H2 | H + `quiet_extra` + `module_unprotect=all` | Hangs at the first logo. |
+| G | `lto=thin`, `rust_mode=keep`, + `quiet_extra` + `module_unprotect=all` | Hangs at the first logo. |
+
+H2 differs from H only by those two switches, so one of them breaks boot. Until test builds with one switch
+each have been tried, both stay off by default. Whether Rust + ThinLTO (`rust_mode=keep`) boots is therefore
+still unknown: G never ran without the two switches.
 
 ## Files
 

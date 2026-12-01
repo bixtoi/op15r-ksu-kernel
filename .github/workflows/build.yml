@@ -42,6 +42,15 @@ on:
         description: "CONFIG_KSU_NOPRINTK: no KernelSU lines in dmesg (turn off when debugging root problems)"
         type: boolean
         default: true
+      quiet_extra:
+        description: "UNPROVEN ON DEVICE: also silence NoMount, BBG banner, LSM name and userspace log lines"
+        type: boolean
+        default: false
+      module_unprotect:
+        description: "UNPROVEN ON DEVICE: let the Google-signed system_dlkm modules load that stock protection refuses"
+        type: choice
+        options: ["off", no-rust-binder, all]
+        default: "off"
       ntsync:
         description: "Build NTSync (/dev/ntsync for Winlator / GameHub)"
         type: boolean
@@ -67,7 +76,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.lto }}-${{ inputs.rust_mode }}-${{ inputs.full_lto_inline }}-${{ inputs.nova_ref }}
+  group: build-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.lto }}-${{ inputs.rust_mode }}-${{ inputs.full_lto_inline }}-${{ inputs.nova_ref }}-${{ inputs.quiet_extra }}-${{ inputs.module_unprotect }}
   cancel-in-progress: false
 
 env:
@@ -81,6 +90,8 @@ env:
   WITH_NTSYNC: ${{ inputs.ntsync }}
   WITH_HIDE_ADB: ${{ inputs.hide_adb }}
   WITH_KSU_QUIET: ${{ inputs.ksu_quiet }}
+  WITH_QUIET_EXTRA: ${{ inputs.quiet_extra }}
+  MODULE_UNPROTECT: ${{ inputs.module_unprotect }}
   WITH_BBRV3: ${{ inputs.bbrv3 }}
   WITH_TUNING: ${{ inputs.tuning }}
   WITH_UNICODE: ${{ inputs.unicode }}
@@ -131,6 +142,8 @@ jobs:
           if [ "$LTO" = none ] && [ "$RUST_MODE" = keep ]; then echo "::notice::rust_mode=keep has no effect with lto=none (Rust is always kept there)"; fi
           VARIANT="lto-${LTO}${RUST_TAG}"
           if [ "$LTO" = full ]; then VARIANT="${VARIANT}-inline-${FULL_LTO_INLINE}"; fi
+          if [ "$WITH_QUIET_EXTRA" = true ]; then VARIANT="${VARIANT}-quietx"; fi
+          if [ "$MODULE_UNPROTECT" != off ]; then VARIANT="${VARIANT}-mod-${MODULE_UNPROTECT}"; fi
           VARIANT="${VARIANT}-nova-${PIN:0:8}"
           echo "NOVA_SHORT=${PIN:0:8}" >> "$GITHUB_ENV"
           echo "VARIANT=$VARIANT" >> "$GITHUB_ENV"

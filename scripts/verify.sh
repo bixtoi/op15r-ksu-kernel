@@ -158,13 +158,13 @@ sys.exit(0 if ok else 1)
 PY
 
 say "4a. quiet kernel log (strings of silenced messages must be gone from the Image)"
-if [ "${WITH_KSU_QUIET:-true}" = true ]; then
+if [ "${WITH_QUIET_EXTRA:-false}" = true ]; then
   for str in 'baseband_guard power by' 'NoMount: Loaded' 'NoMount: [DEBUG]'; do
     if grep -aqF "$str" "$IMG"; then bad "log string '$str' is still in the Image"; else echo "ok: '$str' not in the Image"; fi
   done
   grep -aqF 'ksu_preinit' "$IMG" && echo "ok: userspace log filter present" || bad "userspace log filter (hide list) not found in the Image"
 else
-  echo "skipped (WITH_KSU_QUIET=false)"
+  echo "skipped (WITH_QUIET_EXTRA=false)"
 fi
 
 say "4b. OnePlus vendor ashmem exports"

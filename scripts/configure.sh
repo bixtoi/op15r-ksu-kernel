@@ -89,21 +89,36 @@ sed -i '/bad_version:/{:a;n;/return 0;/{s/return 0;/return 1;/;b};ba}' "$VERSION
 grep -A6 'bad_version:' "$VERSION_C" | grep -q 'return 1;' || die "module CRC bypass was not applied"
 echo "module CRC bypass applied"
 
+# MODULE_UNPROTECT = off (default) | no-rust-binder | all
+# Builds with this change and the extra quiet-log patches together did not boot on the phone (hang at the
+# first logo), while the same kernel without both boots. Until it is known which of the two is at fault,
+# both are off by default and separately switchable.
 # Android only lets unsigned modules import symbols that vendor modules export or that are on the KMI list.
 # The GKI modules shipped in the phone's system_dlkm are signed with Google's build key, which this kernel
 # does not have, so they count as unsigned, and six of them were refused on the phone with "Protected symbol":
 # usbserial, ftdi_sio, cdc-acm, 9pnet_fd, rfcomm, rust_binder. Lift that restriction.
-python3 - kernel/module/main.c <<'PY'
+MODULE_UNPROTECT="${MODULE_UNPROTECT:-off}"
+case "$MODULE_UNPROTECT" in
+  off)
+    echo "unsigned-module symbol protection left as stock (MODULE_UNPROTECT=off)" ;;
+  no-rust-binder|all)
+    python3 - kernel/module/main.c "$MODULE_UNPROTECT" <<'PY'
 import sys
-p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+p, mode = sys.argv[1:3]; s = open(p, encoding="utf-8").read()
 old = "\tis_vendor_module = !mod->sig_ok;\n"
-new = "\tis_vendor_module = false;\t/* op15r: stock system_dlkm modules are signed with a key this kernel lacks */\n"
+if mode == "all":
+    new = "\tis_vendor_module = false;\t/* op15r: stock system_dlkm modules are signed with a key this kernel lacks */\n"
+else:
+    # keep the stock restriction for rust_binder only: it runs Rust start-up code built against another kernel
+    new = "\tis_vendor_module = !mod->sig_ok && !strcmp(mod->name, \"rust_binder\");\t/* op15r */\n"
 if s.count(old) != 1:
     sys.exit(f"{p}: is_vendor_module anchor found {s.count(old)} times")
 open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
 PY
-grep -q 'is_vendor_module = false;' kernel/module/main.c || die "unsigned-module symbol protection was not lifted"
-echo "unsigned-module symbol protection lifted (stock system_dlkm modules can load)"
+    grep -q 'is_vendor_module = .*op15r' kernel/module/main.c || die "unsigned-module symbol protection was not changed"
+    echo "unsigned-module symbol protection: $MODULE_UNPROTECT" ;;
+  *) die "MODULE_UNPROTECT must be off, no-rust-binder or all (got '$MODULE_UNPROTECT')" ;;
+esac
 
 say "release string & build banner: report the stock kernel identity"
 # Stock:  6.12.69 + "-android16-6" (Kleaf: BRANCH + KMI_GENERATION) + "-g<sha>-ab<build>" (git + Google build
