@@ -241,7 +241,7 @@ jobs:
           tools/bazel build --config=fast --lto="$LTO" --disk_cache="$HOME/.cache/bazel" //common:kernel_aarch64/Image 2>&1 | tee "$WORK/bazel.log"
           mkdir -p "$WORK/raw"
           cp bazel-bin/common/kernel_aarch64/Image "$WORK/raw/Image"
-          ls -la bazel-bin/common/kernel_aarch64/ | head -60
+          ls -la bazel-bin/common/kernel_aarch64/ | sed -n '1,60p'   # sed reads everything: no SIGPIPE under pipefail
 
       - name: Image size safety gate (OnePlus 15R bootloader limit)
         if: inputs.stage != 'dry-run'
