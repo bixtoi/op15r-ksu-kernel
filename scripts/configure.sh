@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Write config/required.txt (plus BBRv3 or BBRv1 default) into gki_defconfig and configure Kleaf for OP15R.
+# Write the required options (config/required.txt + workflow switches, plus the BBRv3 or BBRv1 default) into
+# gki_defconfig and configure Kleaf for the OnePlus 15R vendor modules.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 source "$HERE/pins.env"
@@ -10,7 +11,10 @@ cd "$K"
 DEFCONFIG=arch/arm64/configs/gki_defconfig
 [ -f "$DEFCONFIG" ] || die "$DEFCONFIG missing"
 
-say "defconfig: apply config/required.txt"
+REQ="$WORK/required.effective.txt"
+required_config "$REQ"
+
+say "defconfig: apply config/required.txt (+ workflow switches)"
 grep -RhoE '^[[:space:]]*(menu)?config[[:space:]]+[A-Za-z0-9_]+' --include='Kconfig*' . | awk '{print $NF}' | sort -u > "$WORK/kconfig-symbols.txt"
 echo "$(wc -l < "$WORK/kconfig-symbols.txt") Kconfig symbols in patched tree"
 
@@ -18,10 +22,10 @@ unknown=()
 while IFS= read -r line; do
   line="${line%%#*}"; line="$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; [ -z "$line" ] && continue
   grep -qx "${line%%=*}" <(sed 's/^/CONFIG_/' "$WORK/kconfig-symbols.txt") || unknown+=("${line%%=*}")
-done < "$HERE/config/required.txt"
+done < "$REQ"
 if [ "${#unknown[@]}" -gt 0 ]; then
   printf 'unknown Kconfig symbol: %s\n' "${unknown[@]}" >&2
-  die "${#unknown[@]} option(s) in config/required.txt do not exist in this tree"
+  die "${#unknown[@]} required option(s) do not exist in this tree"
 fi
 
 while IFS= read -r line; do
@@ -33,7 +37,7 @@ while IFS= read -r line; do
     \"*\") bash scripts/config --file "$DEFCONFIG" --set-str "$key" "${val//\"/}" ;;
     *) bash scripts/config --file "$DEFCONFIG" --set-val "$key" "$val" ;;
   esac
-done < "$HERE/config/required.txt"
+done < "$REQ"
 
 # Enable BBRv3 as default if the BBRv3 patch landed; otherwise fall back to stock BBRv1
 if grep -qx 'TCP_CONG_BBR3' "$WORK/kconfig-symbols.txt"; then
@@ -56,7 +60,7 @@ else
   bash scripts/config --file "$DEFCONFIG" --set-str CONFIG_DEFAULT_TCP_CONG "bbr"
 fi
 
-grep -E '^CONFIG_(KSU|NOMOUNT|BBG|REKERNEL|NTSYNC|SCHED_CLASS_EXT|ASHMEM|TCP_CONG_BBR|DEFAULT_TCP_CONG|NTFS3_FS|EXFAT_FS|BTRFS_FS)=' "$DEFCONFIG"
+grep -E '^CONFIG_(KSU|KPM|NOMOUNT|BBG|NTSYNC|RUST|SCHED_CLASS_EXT|ASHMEM|TCP_CONG_BBR|DEFAULT_TCP_CONG|DEFAULT_NET_SCH)=' "$DEFCONFIG"
 
 say "build wiring (Kleaf)"
 python3 - BUILD.bazel <<'PY'
@@ -96,4 +100,4 @@ fi
 
 EXCL="$(git rev-parse --git-path info/exclude)"; mkdir -p "$(dirname "$EXCL")"; echo '/NoMount/' >> "$EXCL"
 git add -A . >/dev/null 2>&1 || true
-git -c user.name=ci -c user.email=ci@localhost commit -qm "op15r-ksu-kernel: integrated tree" || true
+git -c user.name=ci -c user.email=ci@localhost commit -qm "op15r-ksu-kernel (nova): integrated tree" || true

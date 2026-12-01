@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# Apply every source-level change to $KROOT/common for official tiann/KernelSU + ThinLTO.
+# Apply every source-level change to $KROOT/common for the OnePlus 15R SukiSU Nova kernel.
 # Strict: every pin is SHA-verified, every anchor is asserted, and any reject is fatal.
 #
 #   KROOT  workspace holding the repo-synced kernel tree ($KROOT/common is kernel/common)
 #   WORK   scratch directory for the pinned upstream clones
+#
+# Switches (all set by the workflow):
+#   LTO              thin | full | none
+#   RUST_MODE        auto  -> Rust is kept only when LTO=none (what the tree's Kconfig allows)
+#                    keep  -> EXPERIMENTAL: keep Rust with LTO (Rust objects stay native, C code is LTO'd)
+#   FULL_LTO_INLINE  link-time inline threshold for LTO=full, or "default" for LLVM's own threshold
+#   NOVA_PIN_OVERRIDE  full 40-char sha of another commit on Nova's builtin branch
+#   WITH_NTSYNC / WITH_BBRV3 / WITH_TUNING / WITH_UNICODE   true | false
+#
+# Order matters: SUSFS first (modifies fs/ and include/linux/), then NoMount, Baseband Guard, the rest.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 source "$HERE/pins.env"
@@ -13,10 +23,15 @@ K="$KROOT/common"
 [ -d "$K/fs" ] || die "no kernel tree at $K"
 mkdir -p "$WORK"
 cd "$K"
+LTO="${LTO:-thin}"
+RUST_MODE="${RUST_MODE:-auto}"
+NOVA_PIN="$(nova_pin)"
+rust_kept && RUST_KEPT=true || RUST_KEPT=false
+echo "LTO=$LTO  RUST_MODE=$RUST_MODE  rust kept: $RUST_KEPT  Nova @ ${NOVA_PIN:0:12}"
 
 # --------------------------------------------------------------------------------------------------------
-say "1/11 fetch pinned upstreams"
-clone_at "$KSU_REPO"           "$KROOT/KernelSU"        "$KSU_PIN" full
+say "1/12 fetch pinned upstreams"
+clone_at "$NOVA_REPO"          "$KROOT/KernelSU"        "$NOVA_PIN"
 clone_at "$SUSFS_REPO"         "$WORK/susfs4ksu"        "$SUSFS_PIN"
 clone_at "$WILD_PATCHES_REPO"  "$WORK/wild-patches"     "$WILD_PATCHES_PIN"
 clone_at "$WILD_GKI_REPO"      "$WORK/wild-gki"         "$WILD_GKI_PIN"
@@ -24,96 +39,96 @@ WILD_SCRIPTS="$WORK/wild-gki/.github/scripts"
 WP="$WORK/wild-patches/common"
 
 # --------------------------------------------------------------------------------------------------------
-say "2/12 Official tiann/KernelSU (built-in @ ${KSU_PIN:0:8})"
-KSU="$KROOT/KernelSU"
-[ -f "$KSU/kernel/Kbuild" ] || die "KernelSU checkout missing kernel/Kbuild"
-
-# Compute deterministic KSU_VERSION hermetically so Kleaf sandbox doesn't fall back to 16
-KSU_BASE="$(git -C "$KSU" merge-base HEAD origin/main 2>/dev/null || git -C "$KSU" rev-parse HEAD)"
-KSU_COUNT="$(git -C "$KSU" rev-list --count "$KSU_BASE")"
-KSU_VER=$((30000 + KSU_COUNT))
-echo "Official KernelSU version: $KSU_VER (commit ${KSU_PIN:0:8}, base count $KSU_COUNT)"
-
-python3 - "$KSU/kernel/Kbuild" "$KSU_VER" <<'PY'
-import re, sys
-p, ver = sys.argv[1], sys.argv[2]
-s = open(p, encoding="utf-8").read()
-# Pin KSU_VERSION directly so hermetic Kleaf builds without .git always get the exact version
-s, n = re.subn(
-    r'ifdef KSU_GIT_VERSION_VALID.*?endif',
-    f'KSU_VERSION := {ver}\n$(info -- KernelSU version (pinned): $(KSU_VERSION))\nccflags-y += -DKSU_VERSION=$(KSU_VERSION)',
-    s, count=1, flags=re.S
-)
-if n != 1:
-    sys.exit(f"KernelSU Kbuild KSU_VERSION anchor moved (matches={n})")
-open(p, "w", encoding="utf-8").write(s)
-print(f"KernelSU Kbuild pinned to KSU_VERSION={ver}")
-PY
-
-if [ -n "${KSU_CUSTOM_SIZE:-}" ] && [ -n "${KSU_CUSTOM_HASH:-}" ]; then
-  python3 - "$KSU/kernel/Kbuild" "$KSU_CUSTOM_SIZE" "$KSU_CUSTOM_HASH" <<'PY'
-import re, sys
-p, sz, h = sys.argv[1:4]
-s = open(p, encoding="utf-8").read()
-s, n1 = re.subn(r'^KSU_EXPECTED_SIZE\s*\?=\s*.*$', f'KSU_EXPECTED_SIZE ?= {sz}', s, count=1, flags=re.M)
-s, n2 = re.subn(r'^KSU_EXPECTED_HASH\s*\?=\s*.*$', f'KSU_EXPECTED_HASH ?= {h}', s, count=1, flags=re.M)
-if (n1, n2) != (1, 1):
-    sys.exit(f"KernelSU Kbuild cert anchors moved: size={n1} hash={n2}")
-open(p, "w", encoding="utf-8").write(s)
-print(f"KernelSU Kbuild patched to custom manager cert: size={sz} hash={h}")
-PY
+say "2/12 SukiSU Nova (Forgejo builtin @ ${NOVA_PIN:0:8}), Nova signing key only"
+NOVA="$KROOT/KernelSU"
+[ -d "$NOVA/kernel/kbuild-config" ] || die "Nova checkout missing kernel/kbuild-config/"
+short=$(git -C "$NOVA" rev-parse --short=8 HEAD)
+KSU_VER="${NOVA_VERSION_CODE:?}"
+TAG="${NOVA_VERSION_TAG:?}"
+if [ -n "${MANAGER_VERSION_CODE:-}" ] && [ "$MANAGER_VERSION_CODE" -gt "$KSU_VER" ]; then
+  KSU_VER="$MANAGER_VERSION_CODE"
 fi
+echo "Nova kernel version: $KSU_VER ($TAG-$short@builtin)"
 
-grep -E '^KSU_PACKAGE_NAME|^KSU_EXPECTED_(SIZE|HASH)' "$KSU/kernel/Kbuild"
+# version.mk asks the network and git for the version; the Kleaf sandbox has neither, so pin it here.
+# cflags.mk builds core/init.o with -g0, which gendwarfksyms (LTO=none) rejects for exported symbols.
+python3 - "$NOVA/kernel/kbuild-config/version.mk" "$NOVA/kernel/kbuild-config/cflags.mk" "$KSU_VER" "$TAG-$short@builtin" <<'PY'
+import re, sys
+ver_mk, cflags_mk, ver, full = sys.argv[1:5]
+
+s = open(ver_mk, encoding="utf-8").read()
+s = re.sub(r'^\$\(shell .*fetch --unshallow.*\)$', '# unshallow disabled for hermetic Kleaf build', s, flags=re.M)
+s = re.sub(r'^KSU_RELEASE_VER\s*:=.*$', f'KSU_RELEASE_VER  := {full}', s, count=1, flags=re.M)
+s = re.sub(r'^RELEASE_COMMITS\s*:=.*$', 'RELEASE_COMMITS  :=', s, count=1, flags=re.M)
+s, n1 = re.subn(r'^KSU_VERSION\s*:=.*$', f'KSU_VERSION     := {ver}', s, count=1, flags=re.M)
+s, n2 = re.subn(r'^KSU_VERSION_FULL\s*:=.*$', f'KSU_VERSION_FULL := {full}', s, count=1, flags=re.M)
+if (n1, n2) != (1, 1):
+    sys.exit(f"version.mk anchors moved: version={n1} full={n2}")
+if "curl" in "".join(l for l in s.splitlines() if l.startswith(("KSU_RELEASE_VER", "RELEASE_COMMITS"))).lower():
+    sys.exit("version.mk still reaches for the network")
+open(ver_mk, "w", encoding="utf-8").write(s)
+
+c = open(cflags_mk, encoding="utf-8").read()
+c, n3 = re.subn(r'^(CFLAGS_core/init\.o \+= )-g0 ', r'\1', c, count=1, flags=re.M)
+if n3 != 1:
+    sys.exit(f"cflags.mk -g0 anchor moved: matches={n3}")
+open(cflags_mk, "w", encoding="utf-8").write(c)
+print(f"version.mk pinned ({ver} / {full}); cflags.mk -g0 removed")
+PY
+grep -E '^KSU_PACKAGE_NAME|^KSU_EXPECTED_(SIZE|HASH)' "$NOVA/kernel/kbuild-config/manager.mk"
+grep -q "^KSU_EXPECTED_HASH := ${NOVA_CERT_SHA256}\$" "$NOVA/kernel/kbuild-config/manager.mk" \
+  || die "Nova manager.mk does not carry the expected official signing hash"
+
+# Upstream trusts five manager signing keys, one of them the public AOSP-style dummy.keystore that anyone
+# can sign with. Keep only the official SukiSU Nova key.
+python3 - "$NOVA/kernel/manager/apk_sign.c" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+m = re.search(r'bool is_manager_apk\(char \*path\)\n\{\n(.*?)\n\}\n', s, flags=re.S)
+if not m or 'EXPECTED_SIZE, EXPECTED_HASH' not in m.group(1):
+    sys.exit("apk_sign.c: is_manager_apk() anchor moved")
+body = "\t// op15r: official SukiSU Nova signing key only\n\treturn check_v2_signature(path, EXPECTED_SIZE, EXPECTED_HASH);"
+s = s[:m.start(1)] + body + s[m.end(1):]
+open(p, "w", encoding="utf-8").write(s)
+print("is_manager_apk: restricted to the SukiSU Nova signing key")
+PY
+for h in 4359c171f325 56695cfa454a 484fcba6e6c4 b9ee6759de47; do
+  ! grep -rq "$h" "$NOVA/kernel" || die "foreign manager signature $h still in Nova source"
+done
+
+# Upstream bug on Linux >= 6.4: struct selinux_state still exists (so KSU_COMPAT_HAS_SELINUX_STATE is set),
+# but avc_has_perm() dropped its state argument in 6.4.
+python3 - "$NOVA/kernel/include/util.h" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+old = "#if defined(KSU_COMPAT_HAS_SELINUX_STATE)\n#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)\n"
+new = "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)\n#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)\n"
+if new in s:
+    print("util.h: ksu_avc_has_perm_compat already guarded for Linux >= 6.4")
+elif old in s:
+    open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+    print("util.h: fixed ksu_avc_has_perm_compat guard for Linux >= 6.4")
+elif "ksu_avc_has_perm_compat" not in s:
+    print("util.h: ksu_avc_has_perm_compat no longer defined here (upstream reworked it), nothing to fix")
+else:
+    sys.exit("util.h: ksu_avc_has_perm_compat anchor moved")
+PY
 
 [ -e drivers/kernelsu ] && die "drivers/kernelsu already exists"
-ln -s "$(realpath --relative-to=drivers "$KSU/kernel")" drivers/kernelsu
+ln -s "$(realpath --relative-to=drivers "$NOVA/kernel")" drivers/kernelsu
 printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
 [ "$(grep -c '^endmenu' drivers/Kconfig)" = 1 ] || die "drivers/Kconfig does not have exactly one endmenu"
 sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || die "Kconfig hook not inserted"
 
 # --------------------------------------------------------------------------------------------------------
-say "3/12 SUSFS for official tiann/KernelSU (gki-android16-6.12 @ ${SUSFS_PIN:0:8})"
-# 3a. KernelSU-side 10_enable_susfs_for_ksu.patch (prefer WildKernels vendored copy if it dry-runs clean)
-UPSTREAM_KSU_PATCH="$WORK/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-VENDORED_KSU_PATCH="$WORK/wild-gki/.github/patches/susfs-ksu/10_enable_susfs_for_ksu.patch"
-KSU_SUSFS_PATCH="$UPSTREAM_KSU_PATCH"
-[ -f "$UPSTREAM_KSU_PATCH" ] || die "missing $UPSTREAM_KSU_PATCH"
-if [ -f "$VENDORED_KSU_PATCH" ] && (cd "$KSU" && patch -p1 --dry-run --forward < "$VENDORED_KSU_PATCH" >/dev/null 2>&1); then
-  KSU_SUSFS_PATCH="$VENDORED_KSU_PATCH"
-  echo "[*] using WildKernels vendored 10_enable_susfs_for_ksu.patch"
-else
-  echo "[*] using upstream susfs4ksu 10_enable_susfs_for_ksu.patch"
-fi
-(cd "$KSU" && apply_patch "$KSU_SUSFS_PATCH")
-
-# Fix selinux_hide.c -Wpointer-bool-conversion / static linkage on 6.6+ after 10_enable_susfs_for_ksu.patch
-while IFS= read -r -d '' f; do
-  if grep -q "extern void security_dump_masked_av_fn" "$f"; then
-    echo "[*] patching $f (extern-function form)"
-    sed -i 's/if (security_dump_masked_av_fn)/if (\&security_dump_masked_av_fn)/g' "$f"
-    sed -i 's/if (security_dump_masked_av_fn != NULL)/if (\&security_dump_masked_av_fn != NULL)/g' "$f"
-    sed -i 's/if (context_struct_compute_av_fn)/if (\&context_struct_compute_av_fn)/g' "$f"
-    sed -i 's/if (context_struct_compute_av_fn != NULL)/if (\&context_struct_compute_av_fn != NULL)/g' "$f"
-  elif grep -q "if (security_dump_masked_av_fn)" "$f"; then
-    echo "[*] patching $f (pointer form)"
-    sed -i 's/if (security_dump_masked_av_fn)/if (security_dump_masked_av_fn != NULL)/g' "$f"
-    sed -i 's/if (context_struct_compute_av_fn)/if (context_struct_compute_av_fn != NULL)/g' "$f"
-  fi
-  if grep -q "^static int security_context_to_sid_with_policy" "$f"; then
-    sed -i 's/^static int security_context_to_sid_with_policy/int security_context_to_sid_with_policy/g' "$f"
-    sed -i 's/^static int security_sid_to_context_with_policy/int security_sid_to_context_with_policy/g' "$f"
-    sed -i 's/^static void security_compute_av_user_with_policy/void security_compute_av_user_with_policy/g' "$f"
-    sed -i 's/^static void __nocfi security_compute_av_user_with_policy/void __nocfi security_compute_av_user_with_policy/g' "$f"
-  fi
-done < <(find "$KSU" -name selinux_hide.c -not -path '*/.git/*' -print0)
-
-# 3b. Core kernel SUSFS files and 50_add_susfs_in_gki-android16-6.12.patch
+say "3/12 SUSFS (gki-android16-6.12 @ ${SUSFS_PIN:0:8}, includes isolated-process fix)"
 PATCH=50_add_susfs_in_gki-android16-6.12.patch
 cp "$WORK/susfs4ksu/kernel_patches/fs/"*             fs/
 cp "$WORK/susfs4ksu/kernel_patches/include/linux/"*  include/linux/
 cp "$WORK/susfs4ksu/kernel_patches/$PATCH" .
+# Nova's builtin branch already carries the KernelSU-side SUSFS glue: 10_enable_susfs_for_ksu.patch is NOT applied.
+# susfs4ksu has no no-op stubs for SUSFS_LOGI_RL / SUSFS_LOGE_RL when CONFIG_KSU_SUSFS_ENABLE_LOG=n:
 python3 - fs/susfs.c <<'PYEOF'
 import sys
 p = sys.argv[1]; s = open(p, encoding='utf-8').read()
@@ -148,9 +163,9 @@ fi
 rm -f "$PATCH"
 missing=0
 for sym in $(grep -rhoE '\bksu_[a-z0-9_]+\(' fs kernel include/linux drivers/input 2>/dev/null | tr -d '(' | sort -u); do
-  grep -rqE "\b${sym}\b" "$KSU/kernel" || { echo "UNRESOLVED: $sym called by SUSFS hooks but missing from KernelSU"; missing=1; }
+  grep -rqE "\b${sym}\b" "$NOVA/kernel" || { echo "UNRESOLVED: $sym called by SUSFS hooks but missing from Nova"; missing=1; }
 done
-[ "$missing" = 0 ] || die "Official KernelSU does not provide every hook SUSFS calls"
+[ "$missing" = 0 ] || die "Nova does not provide every hook SUSFS calls"
 
 # --------------------------------------------------------------------------------------------------------
 say "4/12 NoMount (stable v2.3.1 @ ${NOMOUNT_PIN:0:8})"
@@ -175,6 +190,7 @@ clone_at "$BBG_REPO" "$KROOT/Baseband-guard" "$BBG_PIN"
 [ "$(git -C "$KROOT/Baseband-guard" rev-parse HEAD)" = "$BBG_PIN" ] || die "Baseband Guard moved off its pin"
 sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 grep -q 'baseband_guard' security/Kconfig || die "baseband_guard missing from default CONFIG_LSM"
+# Static LSM slot allocation so the bpf LSM is not dropped at boot (6 LSMs in total)
 python3 - include/linux/lsm_count.h <<'PY'
 import sys
 p = sys.argv[1]
@@ -192,7 +208,29 @@ PY
 grep -q 'BBG_ENABLED		\\' include/linux/lsm_count.h || die "lsm_count.h not patched"
 
 # --------------------------------------------------------------------------------------------------------
-say "6/10 Unicode bypass fix (WildKernels)"
+say "6/12 NTSync (Wine / Winlator / GameHub synchronisation primitives)"
+if [ "${WITH_NTSYNC:-true}" = true ]; then
+  rm -f include/uapi/linux/ntsync.h drivers/misc/ntsync.c
+  apply_patch "$WP/ntsync/ntsync_compat_android16-6.12.patch"
+  apply_patch "$WP/ntsync/ntsync_base.patch"
+  if grep -qE '^\s*depends on BROKEN' drivers/misc/Kconfig; then
+    python3 - drivers/misc/Kconfig <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+m = re.search(r'(config NTSYNC\n(?:\t.*\n|\n(?=\t))*)', s)
+if not m: sys.exit("config NTSYNC block not found")
+blk = m.group(1); new = blk.replace("\tdepends on BROKEN\n", "")
+if blk == new: sys.exit("NTSYNC block has no 'depends on BROKEN'")
+open(p, "w").write(s.replace(blk, new, 1))
+PY
+  fi
+  need_symbol NTSYNC
+else
+  echo "NTSync skipped (WITH_NTSYNC=false)"
+fi
+
+# --------------------------------------------------------------------------------------------------------
+say "7/12 Unicode bypass fix (WildKernels)"
 if [ "${WITH_UNICODE:-true}" = true ]; then
   apply_patch "$WP/unicode_bypass_fix_6.1+.patch"
 else
@@ -200,32 +238,31 @@ else
 fi
 
 # --------------------------------------------------------------------------------------------------------
-say "9/12 /proc/config.gz stealth masking (WildKernels fake_config.patch)"
-apply_patch "$WP/fake_config.patch" -F3
+say "8/12 /proc/config.gz stealth (root symbols removed, not just flipped to 'is not set')"
+# A stock GKI config has no CONFIG_KSU* / CONFIG_KPM / CONFIG_NOMOUNT / CONFIG_BBG lines at all, so a
+# "# CONFIG_KSU is not set" line reveals a patched tree as clearly as "=y". The embedded config is therefore
+# filtered: every such line and its menu header is deleted, and baseband_guard is cut out of CONFIG_LSM.
+cp "$HERE/scripts/config_stealth.awk" kernel/config_stealth.awk
 python3 - kernel/Makefile <<'PY'
 import sys
 p = sys.argv[1]; s = open(p, encoding="utf-8").read()
-old = "CONFIG_FAKE_DISABLE ?="
-hide = (
-    "CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT "
-    "CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS "
-    "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP "
-    "CONFIG_NOMOUNT"
-)
-if old not in s:
-    sys.exit("kernel/Makefile: CONFIG_FAKE_DISABLE anchor missing after fake_config.patch")
-s = s.replace(old, f"CONFIG_FAKE_DISABLE ?= {hide}", 1)
-open(p, "w", encoding="utf-8").write(s)
-print("kernel/Makefile: configured /proc/config.gz stealth masking")
+old = "$(obj)/config_data: $(KCONFIG_CONFIG) FORCE\n\t$(call filechk,cat)\n"
+new = ("filechk_config_stealth = $(AWK) -f $(srctree)/kernel/config_stealth.awk $<\n\n"
+       "$(obj)/config_data: $(KCONFIG_CONFIG) $(srctree)/kernel/config_stealth.awk FORCE\n"
+       "\t$(call filechk,config_stealth)\n")
+if s.count(old) != 1:
+    sys.exit("kernel/Makefile: config_data rule anchor moved")
+open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+print("kernel/Makefile: /proc/config.gz is generated through config_stealth.awk")
 PY
 
 # --------------------------------------------------------------------------------------------------------
-say "10/12 BBRv3 (android16-6.12)"
+say "9/12 BBRv3 (android16-6.12)"
 if [ "${WITH_BBRV3:-true}" = true ]; then
   BBR3_PATCH="$WP/bbrv3/0001-net-tcp-backport-BBRv3-to-android16-6.12.patch"
   if [ -f "$BBR3_PATCH" ] && patch -p1 --dry-run --batch -F3 < "$BBR3_PATCH" >/dev/null 2>&1; then
     apply_patch "$BBR3_PATCH" -F3
-    # Fix upstream WildKernels BBRv3 Kconfig typo: `default "bbr3" if DEFAULT_BBR` -> `DEFAULT_BBR3`
+    # Upstream typo in the patch: `default "bbr3" if DEFAULT_BBR` -> DEFAULT_BBR3
     sed -i 's/default "bbr3" if DEFAULT_BBR$/default "bbr3" if DEFAULT_BBR3/' net/ipv4/Kconfig
     grep -q 'default "bbr3" if DEFAULT_BBR3' net/ipv4/Kconfig || die "BBRv3 Kconfig default line not fixed"
     echo "BBRv3 patch applied cleanly (DEFAULT_BBR3 Kconfig typo fixed)"
@@ -237,9 +274,68 @@ else
 fi
 
 # --------------------------------------------------------------------------------------------------------
-say "9/10 GKI module list & ThinLTO C ashmem driver swap"
-if [ "${LTO:-thin}" != none ]; then
-  echo "LTO=$LTO: Rust disabled, dropping rust_binder.ko and swapping in verified C ashmem"
+say "10/12 Full-LTO link-time inline budget"
+if [ "$LTO" = full ]; then
+  INLINE="${FULL_LTO_INLINE:-0}"
+  if [ "$INLINE" = default ]; then
+    echo "full LTO: LLVM default link-time inline threshold (largest Image; the size gate decides if it fits)"
+  else
+    [[ "$INLINE" =~ ^[0-9]+$ ]] || die "FULL_LTO_INLINE must be a number or 'default', got '$INLINE'"
+    grep -q '^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$' Makefile || die "Makefile: import-instr-limit line not found"
+    sed -i "/^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5\$/a ifdef CONFIG_LTO_CLANG_FULL\\nKBUILD_LDFLAGS += -mllvm -inline-threshold=${INLINE} -mllvm -inlinehint-threshold=${INLINE} -mllvm -hot-callsite-threshold=${INLINE}\\nendif" Makefile
+    grep -q "inline-threshold=${INLINE}" Makefile || die "full-LTO inline cap not applied"
+    echo "full LTO: link-time inline threshold capped at ${INLINE}"
+  fi
+else
+  echo "not a full-LTO build, nothing to do"
+fi
+
+# --------------------------------------------------------------------------------------------------------
+say "11/12 Rust vs LTO"
+if [ "$LTO" = none ]; then
+  echo "LTO=none: stock arrangement, Rust ashmem + rust_binder.ko kept, nothing to patch"
+elif [ "$RUST_KEPT" = true ]; then
+  echo "EXPERIMENTAL: keeping Rust with LTO=$LTO"
+  # The tree forbids RUST with LTO twice:
+  #   a) RUST needs GENDWARFKSYMS when MODVERSIONS is on, and GENDWARFKSYMS needs ELF objects (!LTO)
+  #   b) RUST + DEBUG_INFO_BTF needs !LTO, because Android turns Rust objects into LTO bitcode
+  #      (RUST_INLINE_HELPERS runs them through clang with KBUILD_CFLAGS), so Rust debug info ends up in C
+  #      compile units and pahole's --lang_exclude=rust can no longer keep it out of BTF.
+  # Fix for (b): compile the Rust objects to native code exactly like the non-LTO stock build does. They are
+  # then linked as ordinary objects (like assembly), never merged with C, and BTF stays clean.
+  # Fix for (a): fall back to genksyms; Rust exports get their CRC from rust/exports.c (`extern int sym`).
+  # Vendor modules already load through the CRC bypass in configure.sh, as with every LTO build.
+  python3 - init/Kconfig scripts/Makefile.build rust/Makefile <<'PY'
+import sys
+kconfig, mkbuild, rustmk = sys.argv[1:4]
+
+def edit(path, pairs):
+    s = open(path, encoding="utf-8").read()
+    for old, new in pairs:
+        if s.count(old) != 1:
+            sys.exit(f"{path}: anchor not found exactly once: {old!r} ({s.count(old)})")
+        s = s.replace(old, new, 1)
+    open(path, "w", encoding="utf-8").write(s)
+    print(f"patched {path} ({len(pairs)} edit(s))")
+
+edit(kconfig, [
+    ("\tdepends on !MODVERSIONS || GENDWARFKSYMS\n\tdepends on !GCC_PLUGIN_RANDSTRUCT\n",
+     "\tdepends on !GCC_PLUGIN_RANDSTRUCT\n"),
+    ("\tdepends on !DEBUG_INFO_BTF || (PAHOLE_HAS_LANG_EXCLUDE && !LTO)\n",
+     "\tdepends on !DEBUG_INFO_BTF || PAHOLE_HAS_LANG_EXCLUDE\n"),
+])
+native = "$(CC) $(CLANG_FLAGS) $(filter-out $(CC_FLAGS_LTO),$(KBUILD_CFLAGS)) -Wno-override-module -c"
+lto = "$(CC) $(CLANG_FLAGS) $(KBUILD_CFLAGS) -Wno-override-module -c"
+edit(mkbuild, [(lto, native)])
+edit(rustmk, [
+    (lto, native),
+    ("$(CC) $(filter-out $(CFLAGS_REMOVE_helpers/helpers.o), $(c_flags))",
+     "$(CC) $(filter-out $(CC_FLAGS_LTO) $(CFLAGS_REMOVE_helpers/helpers.o), $(c_flags))"),
+    ("ifdef CONFIG_MODVERSIONS\ncmd_gendwarfksyms = ", "ifdef CONFIG_GENDWARFKSYMS\ncmd_gendwarfksyms = "),
+])
+PY
+else
+  echo "LTO=$LTO: Kconfig turns Rust off, dropping rust_binder.ko and swapping in the verified C ashmem driver"
   python3 "$WILD_SCRIPTS/cifs_modules_fix.py" "$PWD" drivers/android/binder/rust_binder.ko
 
   PIXEL=gki/aarch64/symbols/pixel

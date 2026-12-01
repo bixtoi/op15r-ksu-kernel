@@ -1,13 +1,18 @@
 # One line per kernel option: KEY=y | KEY=n | KEY=<value>.
 # scripts/configure.sh writes these into gki_defconfig; scripts/verify.sh asserts every single line against
 # the FINAL resolved .config (so Kconfig cannot silently drop any option due to unmet dependencies).
+# Options that depend on a workflow switch (NTSync, Rust) are appended by required_config() in scripts/lib.sh.
 
-# ---- Official tiann/KernelSU (built-in, official me.weishu.kernelsu signing key) -----------------------
+# ---- SukiSU Nova (built-in, official Nova manager signing key only) ------------------------------------
 CONFIG_KSU=y
+CONFIG_KPM=y
+CONFIG_KSU_LSM_SECURITY_HOOKS=y
+CONFIG_KSU_FEATURE_ADBROOT=y
 CONFIG_KSU_DEBUG=n
 
-# ---- SUSFS v2.x (stealth mode: logging OFF to avoid dmesg overhead/leaks) ------------------------------
+# ---- SUSFS (stealth mode: logging OFF to avoid dmesg overhead and leaks) -------------------------------
 CONFIG_KSU_SUSFS=y
+CONFIG_KSU_SUSFS_INLINE_HOOK=y
 CONFIG_KSU_SUSFS_SUS_PATH=y
 CONFIG_KSU_SUSFS_SUS_MOUNT=y
 CONFIG_KSU_SUSFS_SUS_KSTAT=y
@@ -17,29 +22,48 @@ CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
 CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
 CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
 CONFIG_KSU_SUSFS_SUS_MAP=y
+CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
 
 # ---- Systemless mount & partition protection -----------------------------------------------------------
 CONFIG_NOMOUNT=y
 CONFIG_BBG=y
 CONFIG_BPF_LSM=y
 
-# ---- Memory (MGLRU) — stock OnePlus ZRAM left untouched ------------------------------------------------
+# ---- Memory (MGLRU), stock OnePlus ZRAM left untouched -------------------------------------------------
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 
-# ---- OverlayFS, TMPFS xattr / POSIX ACL (metamodules, Mountify), Kallsyms ------------------------------
+# ---- OverlayFS, TMPFS xattr / POSIX ACL (metamodules, Mountify), Kallsyms (KPM needs KALLSYMS_ALL) -----
 CONFIG_OVERLAY_FS=y
 CONFIG_TMPFS_XATTR=y
 CONFIG_TMPFS_POSIX_ACL=y
 CONFIG_KALLSYMS=y
 CONFIG_KALLSYMS_ALL=y
 
-# ---- Networking: BBRv3 (default) + CUBIC + FQ / FQ_CoDel (pure built-in, zero module needed) -----------
+# ---- Networking: BBRv3 (default, set by configure.sh) + CUBIC, FQ / FQ_CoDel, fq_codel as default qdisc -
 CONFIG_TCP_CONG_ADVANCED=y
 CONFIG_TCP_CONG_BBR=y
 CONFIG_TCP_CONG_CUBIC=y
 CONFIG_NET_SCH_FQ=y
 CONFIG_NET_SCH_FQ_CODEL=y
+CONFIG_NET_SCH_DEFAULT=y
+CONFIG_DEFAULT_FQ_CODEL=y
+CONFIG_DEFAULT_NET_SCH="fq_codel"
+CONFIG_WIREGUARD=y
+
+# ---- Stock performance / hardening baseline (asserted so that no patch or LTO fragment degrades it) ----
+CONFIG_PREEMPT=y
+CONFIG_HZ=250
+CONFIG_SCHED_CLASS_EXT=y
+CONFIG_UCLAMP_TASK=y
+CONFIG_AUTOFDO_CLANG=y
+CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+CONFIG_CFI_CLANG=y
+CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y
+CONFIG_CFI_PERMISSIVE=n
+CONFIG_SHADOW_CALL_STACK=y
+CONFIG_ARM64_PTR_AUTH_KERNEL=y
+CONFIG_ARM64_MTE=y
 
 # ---- BTF / eBPF / FUSE-BPF (asserted so no patch silently turns them off) ------------------------------
 CONFIG_DEBUG_INFO_BTF=y
@@ -47,13 +71,14 @@ CONFIG_BPF_SYSCALL=y
 CONFIG_BPF_JIT=y
 CONFIG_FUSE_BPF=y
 
-# ---- OnePlus 15R GKI Module & ThinLTO Boot Requirements ------------------------------------------------
+# ---- OnePlus 15R GKI module & boot requirements --------------------------------------------------------
 # Must be OFF so Google-signed system_dlkm modules (rfkill -> cfg80211 -> Wi-Fi/Bluetooth) load cleanly
 CONFIG_MODULE_SIG_PROTECT=n
-# Built-in C binder stays active when LTO disables Rust (rust_binder.ko)
+CONFIG_MODVERSIONS=y
+# Built-in C binder is what the phone runs (kcmdline binder.impl is unset); rust_binder.ko is optional
 CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y
-# Real /dev/ashmem (C driver swapped in on LTO builds; OnePlus/Android keeps sys.use_memfd=false)
+# Real /dev/ashmem (Rust driver when Rust is kept, the C driver otherwise; OnePlus keeps sys.use_memfd=false)
 CONFIG_ASHMEM=y
 
-# LTO mode (thin) and BBRv3 default TCP congestion control are configured & verified separately.
+# LTO mode and the BBRv3 default are configured by configure.sh and checked separately by verify.sh.

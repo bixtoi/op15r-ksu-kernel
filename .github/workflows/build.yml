@@ -1,8 +1,8 @@
-name: Build OP15R Official KernelSU Kernel (OnePlus 15R, ThinLTO)
+name: Build OP15R SukiSU Nova Kernel (OnePlus 15R)
 
 # stage = dry-run : sync source, apply patches, verify final .config (no compile, ~10 min)
 # stage = build   : full compile + verify.sh + AnyKernel3 zip artifact
-# stage = release : build + publish GitHub Release tagged to this exact commit SHA (only if all checks pass)
+# stage = release : build + publish a GitHub pre-release tagged to this exact commit SHA (only if all checks pass)
 
 on:
   workflow_dispatch:
@@ -11,16 +11,33 @@ on:
         description: "Build stage"
         type: choice
         options: [dry-run, build, release]
-        default: release
+        default: build
       lto:
-        description: "Link-time optimisation"
+        description: "Link-time optimisation (thin = recommended daily driver; none = Google's stock recipe with Rust)"
         type: choice
         options: [thin, full, none]
         default: thin
+      rust_mode:
+        description: "auto = Rust only with lto=none (Kconfig rule). keep = EXPERIMENTAL Rust + LTO (native Rust objects)"
+        type: choice
+        options: [auto, keep]
+        default: auto
+      nova_ref:
+        description: "SukiSU Nova builtin commit (full 40-char sha). Empty = NOVA_PIN from pins.env"
+        type: string
+        default: ""
+      full_lto_inline:
+        description: "lto=full only: link-time inline threshold (0 = smallest, proven; default = LLVM default, largest)"
+        type: string
+        default: "0"
       max_image_mib:
         description: "Hard Image image_size ceiling in MiB (OnePlus 15R bootloader safety gate)"
         type: string
         default: "47.0"
+      ntsync:
+        description: "Build NTSync (/dev/ntsync for Winlator / GameHub)"
+        type: boolean
+        default: true
       bbrv3:
         description: "Apply BBRv3 patch (falls back to stock BBR if hunks drift)"
         type: boolean
@@ -42,7 +59,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.lto }}
+  group: build-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.lto }}-${{ inputs.rust_mode }}-${{ inputs.full_lto_inline }}-${{ inputs.nova_ref }}
   cancel-in-progress: false
 
 env:
@@ -50,130 +67,19 @@ env:
   WORK: ${{ github.workspace }}/work
   OUT: ${{ github.workspace }}/out
   LTO: ${{ inputs.lto }}
+  RUST_MODE: ${{ inputs.rust_mode }}
+  NOVA_PIN_OVERRIDE: ${{ inputs.nova_ref }}
+  FULL_LTO_INLINE: ${{ inputs.full_lto_inline }}
+  WITH_NTSYNC: ${{ inputs.ntsync }}
   WITH_BBRV3: ${{ inputs.bbrv3 }}
   WITH_TUNING: ${{ inputs.tuning }}
   WITH_UNICODE: ${{ inputs.unicode }}
 
 jobs:
-  build-manager:
-    name: Build Warning-Free KernelSU Manager APK
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
-      expected_size: ${{ steps.key.outputs.expected_size }}
-      expected_hash: ${{ steps.key.outputs.expected_hash }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare signing keystore and extract cert size/hash
-        id: key
-        env:
-          SECRET_KS: ${{ secrets.KSU_KEYSTORE_B64 }}
-          SECRET_KSP: ${{ secrets.KSU_KEYSTORE_PASSWORD }}
-          SECRET_ALIAS: ${{ secrets.KSU_KEY_ALIAS }}
-          SECRET_KP: ${{ secrets.KSU_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$WORK/key"
-          if [ -n "$SECRET_KS" ]; then
-            echo "$SECRET_KS" | base64 -d > "$WORK/key/ksu.jks"
-            KSP="$SECRET_KSP"
-            ALIAS="$SECRET_ALIAS"
-            KP="$SECRET_KP"
-          else
-            KSP="$(openssl rand -hex 24)"
-            KP="$KSP"
-            ALIAS="op15r-ksu"
-            keytool -genkeypair -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KSP" -keypass "$KP" -dname "CN=OP15R KernelSU" \
-              -storetype JKS -keystore "$WORK/key/ksu.jks"
-          fi
-          keytool -exportcert -alias "$ALIAS" -keystore "$WORK/key/ksu.jks" -storepass "$KSP" -file "$WORK/key/cert.der"
-          SIZE_DEC=$(stat -c%s "$WORK/key/cert.der")
-          SIZE_HEX=$(printf '0x%04x' "$SIZE_DEC")
-          HASH=$(sha256sum "$WORK/key/cert.der" | awk '{print $1}')
-          echo "Certificate size: $SIZE_HEX ($SIZE_DEC bytes)"
-          echo "Certificate hash: $HASH"
-          echo "expected_size=$SIZE_HEX" >> "$GITHUB_OUTPUT"
-          echo "expected_hash=$HASH" >> "$GITHUB_OUTPUT"
-          echo "SIGN_KS=$WORK/key/ksu.jks" >> "$GITHUB_ENV"
-          echo "SIGN_KSP=$KSP" >> "$GITHUB_ENV"
-          echo "SIGN_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-          echo "SIGN_KP=$KP" >> "$GITHUB_ENV"
-
-      - name: Clone tiann/KernelSU at KSU_PIN and remove home_gki_warning card
-        run: |
-          set -euo pipefail
-          source pins.env
-          git clone "$KSU_REPO" "$WORK/KernelSU"
-          git -C "$WORK/KernelSU" checkout --detach "$KSU_PIN"
-          for f in \
-            "$WORK/KernelSU/manager/app/src/main/java/me/weishu/kernelsu/ui/screen/home/HomeMaterial.kt" \
-            "$WORK/KernelSU/manager/app/src/main/java/me/weishu/kernelsu/ui/screen/home/HomeMiuix.kt"; do
-            grep -q 'if (state.showGkiWarning)' "$f" || { echo "::error::showGkiWarning anchor missing in $f"; exit 1; }
-            sed -i 's/if (state.showGkiWarning)/if (false)/g' "$f"
-            echo "Removed GKI warning card from $(basename "$f")"
-          done
-
-      - name: Build Manager APK with Gradle
-        working-directory: ${{ env.WORK }}/KernelSU/manager
-        run: |
-          set -euo pipefail
-          {
-            echo "KEYSTORE_FILE=$SIGN_KS"
-            echo "KEYSTORE_PASSWORD=$SIGN_KSP"
-            echo "KEY_ALIAS=$SIGN_ALIAS"
-            echo "KEY_PASSWORD=$SIGN_KP"
-          } >> gradle.properties
-          ./gradlew clean assembleRelease
-
-      - name: Download arm64 ksud from tiann/KernelSU CI and repack/sign APK
-        working-directory: ${{ env.WORK }}/KernelSU
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          BUILD_TOOLS=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -1)
-          export PATH="$BUILD_TOOLS:$PATH"
-          echo "Using Android build-tools: $BUILD_TOOLS"
-          source "$GITHUB_WORKSPACE/pins.env"
-          RUN_ID=$(gh api "repos/tiann/KernelSU/actions/runs?head_sha=${KSU_PIN}" \
-            --jq '.workflow_runs[] | select(.name=="Build Manager" and .conclusion=="success") | .id' | head -1)
-          [ -n "$RUN_ID" ] || { echo "::error::no Build Manager run found for $KSU_PIN"; exit 1; }
-          mkdir -p "$WORK/ksud" target/aarch64-linux-android/release
-          gh run download "$RUN_ID" --repo tiann/KernelSU -n ksud-aarch64-linux-android -D "$WORK/ksud"
-          KSUD_BIN=$(find "$WORK/ksud" -type f -name ksud | head -1)
-          [ -f "$KSUD_BIN" ] || { echo "::error::ksud binary not found in artifact"; exit 1; }
-          cp -f "$KSUD_BIN" target/aarch64-linux-android/release/ksud
-          python3 repack_apk.py repack \
-            -b release -t release -a arm64-v8a \
-            -K "$SIGN_KS" -A "$SIGN_ALIAS" -P "$SIGN_KSP" -S "$SIGN_KP" --strip
-          ls -lh dist/*.apk
-
-      - name: Upload warning-free Manager APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: custom-manager-apk
-          path: work/KernelSU/dist/*.apk
-          retention-days: 30
-
   kernel:
-    needs: [build-manager]
-    name: OP15R Official KSU (6.12.69, ${{ inputs.stage }}, lto=${{ inputs.lto }})
+    name: OP15R Nova (6.12.69, ${{ inputs.stage }}, lto=${{ inputs.lto }}, rust=${{ inputs.rust_mode }}, inline=${{ inputs.full_lto_inline }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    env:
-      KSU_CUSTOM_SIZE: ${{ needs.build-manager.outputs.expected_size }}
-      KSU_CUSTOM_HASH: ${{ needs.build-manager.outputs.expected_hash }}
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
@@ -183,8 +89,9 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
           sudo docker image prune -af || true
           df -h /
+          # Full LTO linking peaks above 16 GB RAM on GitHub runners
           sudo swapoff -a || true
-          sudo fallocate -l 16G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+          sudo fallocate -l 24G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
           free -h
 
       - name: Install host tools
@@ -203,43 +110,92 @@ jobs:
           git config --global user.name ci && git config --global user.email ci@localhost
           git config --global --add safe.directory '*'
 
+      - name: Resolve build variant
+        run: |
+          set -euo pipefail
+          source pins.env
+          source scripts/lib.sh
+          PIN="$(nova_pin)"
+          RUST_TAG=""
+          if [ "$LTO" != none ] && [ "$RUST_MODE" = keep ]; then RUST_TAG="-rust"; fi
+          if [ "$LTO" = none ] && [ "$RUST_MODE" = keep ]; then echo "::notice::rust_mode=keep has no effect with lto=none (Rust is always kept there)"; fi
+          VARIANT="lto-${LTO}${RUST_TAG}"
+          if [ "$LTO" = full ]; then VARIANT="${VARIANT}-inline-${FULL_LTO_INLINE}"; fi
+          VARIANT="${VARIANT}-nova-${PIN:0:8}"
+          echo "NOVA_SHORT=${PIN:0:8}" >> "$GITHUB_ENV"
+          echo "VARIANT=$VARIANT" >> "$GITHUB_ENV"
+          echo "variant: $VARIANT"
+
       - name: Sync Google kernel source (pinned to OnePlus 15R commit 242e1a07f878)
         run: bash scripts/sync-source.sh
 
-      - name: Download warning-free KernelSU Manager APK from build-manager job
-        uses: actions/download-artifact@v4
-        with:
-          name: custom-manager-apk
-          path: work/manager
-
-      - name: Inspect built KernelSU Manager APK
+      - name: Fetch official SukiSU Nova arm64 manager APK (Codeberg manager-ci, then CNB, then GitHub)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$OUT"
-          APK=$(find "$WORK/manager" -name '*.apk' | head -1)
-          [ -f "$APK" ] || { echo "::error::failed to locate built KernelSU manager APK"; exit 1; }
+          source pins.env
+          mkdir -p "$WORK/manager" "$WORK/mgr-try" "$OUT"
+          APK=""
+          accept() {  # accept <apk> <source>: keep it only if it is signed with the official Nova key
+            local f="$1" cert
+            [ -s "$f" ] || return 1
+            cert=$(apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            if [ "$cert" = "$NOVA_CERT_SHA256" ]; then
+              cp "$f" "$WORK/manager/"; APK="$WORK/manager/$(basename "$f")"; echo "manager source: $2"; return 0
+            fi
+            echo "::warning::$2: APK signer '$cert' is not the official Nova key, ignored"; return 1
+          }
+          # 1) Codeberg release assets of the rolling manager-ci tag (what Nova's own release notes link to)
+          if curl -fsSL --retry 3 --max-time 60 "$NOVA_MANAGER_CODEBERG_API" -o "$WORK/mgr-try/release.json"; then
+            URL=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next((a["browser_download_url"] for a in d.get("assets", []) if a["name"].endswith("-arm64-v8a-release.apk")), ""))' "$WORK/mgr-try/release.json")
+            if [ -n "$URL" ] && curl -fsSL --retry 3 --max-time 600 -o "$WORK/mgr-try/$(basename "$URL")" "$URL"; then
+              accept "$WORK/mgr-try/$(basename "$URL")" "Codeberg manager-ci" || true
+            fi
+          fi
+          # 2) CNB mirror
+          if [ -z "$APK" ] && GIT_TERMINAL_PROMPT=0 timeout 300 git clone -q --depth=1 --branch "$NOVA_MANAGER_CNB_BRANCH" "$NOVA_MANAGER_CNB_REPO" "$WORK/cnb-release" 2>/dev/null; then
+            F=$(ls "$WORK/cnb-release"/apks/SukiSU_Nova_*-arm64-v8a-release.apk 2>/dev/null | head -1 || true)
+            [ -n "$F" ] && accept "$F" "CNB manager-ci" || true
+          fi
+          # 3) GitHub release (oldest: v3.0.0 / 35000)
+          if [ -z "$APK" ]; then
+            echo "::warning::Codeberg and CNB manager-ci unavailable, falling back to the GitHub release APK (older than the kernel)"
+            gh release download --repo "$NOVA_MANAGER_GITHUB" --pattern 'SukiSU_Nova_v*-arm64-v8a-release.apk' --dir "$WORK/mgr-try" --clobber \
+              || gh release download --repo "$NOVA_MANAGER_GITHUB" --pattern 'SukiSU_Nova_v*-release.apk' --dir "$WORK/mgr-try" --clobber
+            F=$(ls "$WORK/mgr-try"/SukiSU_Nova_v*.apk | head -1)
+            accept "$F" "GitHub release" || true
+          fi
+          [ -n "$APK" ] && [ -f "$APK" ] || { echo "::error::no SukiSU Nova manager APK signed with the official key could be fetched"; exit 1; }
           BADGING=$(aapt dump badging "$APK" | head -1)
           MCODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
           MNAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          [ -n "$MCODE" ] && [ -n "$MNAME" ] || { echo "::error::failed to parse versionCode/versionName from $APK"; exit 1; }
           echo "manager APK  : $(basename "$APK")"
           echo "versionCode  : $MCODE"
           echo "versionName  : $MNAME"
+          echo "sha256       : $(sha256sum "$APK" | cut -d' ' -f1)"
           echo "MANAGER_APK=$APK" >> "$GITHUB_ENV"
           echo "MANAGER_VERSION_CODE=$MCODE" >> "$GITHUB_ENV"
           echo "MANAGER_VERSION_NAME=$MNAME" >> "$GITHUB_ENV"
 
-      - name: Integrate Official KernelSU, SUSFS, NoMount, BBG, BBRv3, fake_config, C ashmem, tuning
+      - name: Integrate SukiSU Nova, SUSFS, NoMount, BBG, NTSync, BBRv3, config stealth, Rust/LTO handling, tuning
         run: bash scripts/integrate.sh
 
-      - name: Verify official KernelSU manager APK certificate matches kernel
+      - name: Verify SukiSU Nova manager APK certificate matches kernel
         run: |
           set -euo pipefail
           CERT=$(apksigner verify --print-certs "$MANAGER_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          WANT=$(sed -n 's/^KSU_EXPECTED_HASH[[:space:]]*?=[[:space:]]*//p' "$KROOT/KernelSU/kernel/Kbuild" | head -1)
+          WANT=$(sed -n 's/^KSU_EXPECTED_HASH[[:space:]]*:=[[:space:]]*//p' "$KROOT/KernelSU/kernel/kbuild-config/manager.mk")
+          KVER=$(sed -n 's/^KSU_VERSION[[:space:]]*:=[[:space:]]*//p' "$KROOT/KernelSU/kernel/kbuild-config/version.mk")
           echo "manager      : $(basename "$MANAGER_APK")"
           echo "apk cert     : $CERT"
           echo "kernel cert  : $WANT"
-          [ -n "$CERT" ] && [ "$CERT" = "$WANT" ] || { echo "::error::official KernelSU manager APK certificate does not match kernel"; exit 1; }
+          echo "apk verCode  : $MANAGER_VERSION_CODE ($MANAGER_VERSION_NAME)"
+          echo "kernel ver   : $KVER"
+          [ -n "$CERT" ] && [ "$CERT" = "$WANT" ] || { echo "::error::manager APK certificate does not match kernel"; exit 1; }
+          [ -n "$KVER" ] && [ "$KVER" -ge "$MANAGER_VERSION_CODE" ] || { echo "::error::kernel KSU_VERSION ($KVER) is older than the manager ($MANAGER_VERSION_CODE)"; exit 1; }
+          echo "KSU_KERNEL_VERSION=$KVER" >> "$GITHUB_ENV"
           cp "$MANAGER_APK" "$OUT/"
 
       - name: Configure (defconfig, vendor module compatibility, release string)
@@ -255,11 +211,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: integration-report
+          name: integration-report-${{ env.VARIANT }}
           path: out/
           if-no-files-found: ignore
 
-      - name: Config-only verification (assert every option in config/required.txt)
+      - name: Config-only verification (assert every required option before the long compile)
         working-directory: ${{ env.KROOT }}
         run: |
           set -o pipefail
@@ -275,8 +231,7 @@ jobs:
           tools/bazel build --config=fast --lto="$LTO" --disk_cache="$HOME/.cache/bazel" //common:kernel_aarch64/Image 2>&1 | tee "$WORK/bazel.log"
           mkdir -p "$WORK/raw"
           cp bazel-bin/common/kernel_aarch64/Image "$WORK/raw/Image"
-          cp "$(find bazel-bin/common -name .config -path '*kernel_aarch64*' | head -1)" "$WORK/raw/final.config" || true
-          cp "$(find bazel-bin/common -name Module.symvers | head -1)" "$WORK/raw/Module.symvers" || true
+          ls -la bazel-bin/common/kernel_aarch64/ | head -60
 
       - name: Image size safety gate (OnePlus 15R bootloader limit)
         if: inputs.stage != 'dry-run'
@@ -295,7 +250,7 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify built kernel against config/required.txt & official KernelSU cert
+      - name: Verify built kernel (required options, Nova identity, /proc/config.gz stealth, ashmem, BTF)
         if: inputs.stage != 'dry-run'
         run: bash scripts/verify.sh 2>&1 | tee "$OUT/verify.log"
 
@@ -308,15 +263,17 @@ jobs:
           clone_at "$ANYKERNEL_REPO" "$WORK/AnyKernel3" "$ANYKERNEL_PIN"
           rm -rf "$WORK/AnyKernel3/.git" "$WORK/AnyKernel3/.github" "$WORK/AnyKernel3/README.md" \
                  "$WORK/AnyKernel3/ramdisk" "$WORK/AnyKernel3/patch" "$WORK/AnyKernel3/modules"
-          cp anykernel/anykernel.sh "$WORK/AnyKernel3/anykernel.sh"
+          sed -e "s/@VARIANT@/${VARIANT}/g" -e "s/@KSUVER@/${KSU_KERNEL_VERSION}/g" anykernel/anykernel.sh > "$WORK/AnyKernel3/anykernel.sh"
+          ! grep -q '@[A-Z]*@' "$WORK/AnyKernel3/anykernel.sh" || { echo "::error::unreplaced placeholder in anykernel.sh"; exit 1; }
           cp "$KROOT/bazel-bin/common/kernel_aarch64/Image" "$WORK/AnyKernel3/Image"
           mkdir -p "$WORK/AnyKernel3/ramdisk" "$WORK/AnyKernel3/patch"
+          # OnePlus 15R is pure 64-bit: verify every ELF tool inside AnyKernel3 is aarch64
           for f in "$WORK/AnyKernel3"/tools/*; do
             [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' ')" = 7f454c46 ] || continue
             [ "$(od -An -j4 -N1 -tu1 "$f" | tr -d ' ')" = 2 ] && [ "$(od -An -j18 -N2 -tu2 "$f" | tr -d ' ')" = 183 ] \
               || { echo "::error::$(basename "$f") in AnyKernel3 is not aarch64"; exit 1; }
           done
-          NAME="KernelSU-OP15R-6.12.69-lto-${LTO}-$(date -u +%Y%m%d)"
+          NAME="SukiSU-Nova-OP15R-6.12.69-${VARIANT}-$(date -u +%Y%m%d)"
           echo "ZIPNAME=$NAME" >> "$GITHUB_ENV"
           (cd "$WORK/AnyKernel3" && zip -r9q "$OUT/$NAME-AnyKernel3.zip" . -x '.git*')
           cp "$KROOT/bazel-bin/common/kernel_aarch64/Image" "$OUT/Image"
@@ -327,7 +284,7 @@ jobs:
         if: inputs.stage != 'dry-run'
         uses: actions/upload-artifact@v4
         with:
-          name: op15r-ksu-6.12.69-lto-${{ inputs.lto }}
+          name: op15r-nova-6.12.69-${{ env.VARIANT }}
           path: out/
           retention-days: 30
 
@@ -335,7 +292,7 @@ jobs:
         if: always() && inputs.stage != 'dry-run'
         uses: actions/upload-artifact@v4
         with:
-          name: bazel-log
+          name: bazel-log-${{ env.VARIANT }}
           path: work/bazel.log
           if-no-files-found: ignore
 
@@ -347,24 +304,33 @@ jobs:
           set -euo pipefail
           source pins.env
           (cd "$OUT" && sha256sum * > SHA256SUMS.txt)
-          TAG="ksu-6.12.69-lto-${LTO}-$(date -u +%Y%m%d-%H%M)"
+          TAG="nova-6.12.69-${VARIANT}-$(date -u +%Y%m%d-%H%M)"
           {
-            echo "## Official KernelSU ThinLTO Kernel — OnePlus 15R (CPH2767)"
+            echo "## SukiSU Nova Kernel for OnePlus 15R (CPH2767), \`${VARIANT}\`"
             echo
-            echo "**Back up your stock \`boot\` image before flashing.** Built and verified in CI for OnePlus 15R (\`CPH2767_17.0.0.106\`)."
+            echo "**Back up your current \`boot\` image before flashing.** Built and verified in CI for OnePlus 15R (\`CPH2767_17.0.0.106\`)."
             echo
-            echo "- **Kernel Base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69)"
-            echo "- **LTO:** \`$LTO\` (stock OnePlus ZRAM/RAM Expansion untouched)"
-            echo "- **Root:** Official \`tiann/KernelSU\` built-in @ \`${KSU_PIN:0:8}\` (shipped with \`$(basename "$MANAGER_APK")\`)"
-            echo "- **Features:** SUSFS (logging OFF), NoMount \`v2.3.1\`, Baseband Guard, MGLRU, BBRv3 (default) + FQ/FQ_CoDel, \`/proc/config.gz\` stealth masking, Unicode bypass fix, WildKernels 18-patch tuning."
+            echo "- **Kernel base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69), stock AutoFDO profile"
+            echo "- **LTO:** \`$LTO\` (Rust mode \`$RUST_MODE\`; full-LTO inline threshold \`${FULL_LTO_INLINE}\` applies to lto=full only)"
+            echo "- **Root:** SukiSU Nova Forgejo \`builtin\` @ \`${NOVA_SHORT}\`, reports \`${KSU_KERNEL_VERSION}\`, KPM enabled, official Nova signing key only, shipped with \`$(basename "$MANAGER_APK")\`"
+            echo "- **Features:** SUSFS (logging off), NoMount \`v2.3.1\`, Baseband Guard, NTSync (\`$WITH_NTSYNC\`), MGLRU, BBRv3 default + fq_codel default qdisc, \`/proc/config.gz\` with every root symbol removed, Unicode bypass fix, WildKernels 18-patch tuning (\`$WITH_TUNING\`)"
             echo
-            echo "### Verification Summary"
+            echo "| Component | Pinned commit |"
+            echo "|---|---|"
+            echo "| SukiSU Nova (\`builtin\`) | \`${NOVA_SHORT}\` |"
+            echo "| SUSFS (\`gki-android16-6.12\`) | \`${SUSFS_PIN:0:8}\` |"
+            echo "| NoMount (\`v2.3.1\`) | \`${NOMOUNT_PIN:0:8}\` |"
+            echo "| Baseband Guard | \`${BBG_PIN:0:8}\` |"
+            echo "| WildKernels patches | \`${WILD_PATCHES_PIN:0:8}\` |"
+            echo "| WildKernels GKI scripts | \`${WILD_GKI_PIN:0:8}\` |"
+            echo
+            echo "### Verification summary"
             echo '```'
-            tail -60 "$OUT/verify.log"
+            tail -70 "$OUT/verify.log"
             echo '```'
           } > "$WORK/notes.md"
           gh release create "$TAG" --target "${{ github.sha }}" --prerelease \
-            --title "Official KernelSU ThinLTO Kernel for OnePlus 15R, 6.12.69 ($TAG)" \
+            --title "SukiSU Nova Kernel for OnePlus 15R, 6.12.69 ($TAG)" \
             --notes-file "$WORK/notes.md" \
             "$OUT/$ZIPNAME-AnyKernel3.zip" "$OUT/Image" "$OUT/final.config" \
             "$OUT"/*.apk "$OUT/verify-device.sh" "$OUT/SHA256SUMS.txt"

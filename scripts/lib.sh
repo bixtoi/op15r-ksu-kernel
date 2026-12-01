@@ -58,3 +58,32 @@ apply_patch() {
 need_symbol() {  # need_symbol <SYMBOL-without-CONFIG_> [dir]
   grep -RqsE "^[[:space:]]*(menu)?config[[:space:]]+${1}\$" --include='Kconfig*' "${2:-.}" || die "Kconfig symbol $1 does not exist in this tree"
 }
+
+# Nova commit to build: NOVA_PIN from pins.env unless the workflow passes a full sha in NOVA_PIN_OVERRIDE.
+nova_pin() {
+  local p="${NOVA_PIN_OVERRIDE:-}"
+  [ -n "$p" ] || p="${NOVA_PIN:?NOVA_PIN missing from pins.env}"
+  [[ "$p" =~ ^[0-9a-f]{40}$ ]] || die "Nova ref must be a full 40-char sha, got '$p'"
+  printf '%s' "$p"
+}
+
+# True when the build keeps Rust: always with LTO=none (stock), and with LTO only in the experimental mode.
+rust_kept() {
+  [ "${LTO:-thin}" = none ] || [ "${RUST_MODE:-auto}" = keep ]
+}
+
+# required_config <out-file>: config/required.txt plus the lines that depend on workflow switches.
+# configure.sh writes exactly this file into gki_defconfig and verify.sh asserts exactly this file.
+required_config() {
+  local out="$1" here; here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+  {
+    cat "$here/config/required.txt"
+    echo
+    echo "# ---- added by scripts/lib.sh required_config from the workflow switches ----"
+    if [ "${WITH_NTSYNC:-true}" = true ]; then echo "CONFIG_NTSYNC=y"; fi
+    if rust_kept; then
+      echo "CONFIG_RUST=y"
+      echo "CONFIG_ANDROID_BINDER_IPC_RUST=m"
+    fi
+  } > "$out"
+}
