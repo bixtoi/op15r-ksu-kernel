@@ -149,7 +149,7 @@ jobs:
           echo "VARIANT=$VARIANT" >> "$GITHUB_ENV"
           echo "variant: $VARIANT"
 
-      - name: Sync Google kernel source (pinned to OnePlus 15R commit 242e1a07f878)
+      - name: Sync Google kernel source (pinned to the OnePlus 15R stock commit in pins.env)
         run: bash scripts/sync-source.sh
 
       - name: Fetch official SukiSU Nova arm64 manager APK (Codeberg manager-ci, then CNB, then GitHub)

@@ -1,8 +1,8 @@
 # op15r-ksu-kernel, branch `nova`
 
 SukiSU Nova kernel for the **OnePlus 15R** (`CPH2767` / `OP612DL1`, Snapdragon SM8845, ColorOS/OxygenOS 17
-`CPH2767_17.0.0.106`), built from the exact Google GKI tree the stock kernel comes from
-(`android16-6.12-2026-03_r54`, commit `242e1a07f878`, Linux 6.12.69). The `main` branch of this repository
+`CPH2767_17.0.1.200`), built from the exact Google GKI tree the stock kernel comes from
+(`android16-6.12-2026-03_r70`, commit `5fd39602326e`, Linux 6.12.69; firmware 17.0.0.106 used r54 `242e1a07f878`). The `main` branch of this repository
 still builds the official tiann/KernelSU variant.
 
 ## What is in the kernel
