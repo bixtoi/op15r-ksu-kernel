@@ -348,7 +348,7 @@ jobs:
           {
             echo "## SukiSU Nova Kernel for OnePlus 15R (CPH2767), \`${VARIANT}\`"
             echo
-            echo "**Back up your current \`boot\` image before flashing.** Built and verified in CI for OnePlus 15R (\`CPH2767_17.0.0.106\`)."
+            echo "**Back up your current \`boot\` image before flashing.** Built and verified in CI for OnePlus 15R (\`CPH2767_17.0.1.200\`)."
             echo
             echo "- **Kernel base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69), stock AutoFDO profile"
             echo "- **LTO:** \`$LTO\` (Rust mode \`$RUST_MODE\`; full-LTO inline threshold \`${FULL_LTO_INLINE}\` applies to lto=full only)"
