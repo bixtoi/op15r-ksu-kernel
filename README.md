@@ -15,7 +15,7 @@ still builds the official tiann/KernelSU variant.
 | Network | BBRv3 as default congestion control, CUBIC and BBRv1 selectable, `fq_codel` as default qdisc, `fq` available, WireGuard. |
 | Memory | MGLRU on. Stock OnePlus zram module and its settings are not touched. |
 | Gaming | NTSync (`/dev/ntsync`) for Winlator / GameHub. Optional. |
-| Tuning | The WildKernels 18-patch set that has been running on this phone. Optional. |
+| Tuning | The WildKernels 18-patch set, minus the two patches named in `tuning_skip` (see "Tuning"). Power-efficient workqueues on by default. Optional. |
 | Stock baseline kept | AutoFDO profile, kCFI, shadow call stack, pointer authentication, MTE, BTF, sched_ext, HZ=250. Asserted in CI. |
 
 ## Build variants (Actions -> "Build OP15R SukiSU Nova Kernel")
@@ -28,7 +28,7 @@ still builds the official tiann/KernelSU variant.
 | `thin` / `full` | `keep` | **Experimental.** Rust is kept together with LTO. See below. |
 
 Other inputs: `nova_ref` (another commit of Nova's `builtin` branch), `max_image_mib` (bootloader size gate,
-47.0), `hide_adb`, `ksu_quiet`, `ntsync`, `bbrv3`, `tuning`, `unicode`.
+47.0), `hide_adb`, `ksu_quiet`, `ntsync`, `bbrv3`, `tuning`, `tuning_skip`, `wq_power_efficient`, `unicode`.
 
 ### Stealth switches
 
@@ -59,7 +59,34 @@ Stock GKI 6.12 ships with **no LTO and Rust on**. The tree's Kconfig refuses Rus
 build (so they never mix with C in the LTO link and BTF stays clean), and symbol versions fall back to
 genksyms. Rust is built without debug info in this mode, because pahole merges all compile units of an LTO
 kernel and can then no longer filter Rust out. C code is still fully LTO-optimised. `verify.sh` inspects the `.BTF` section of `vmlinux` and fails
-the build if any Rust type name is in it. This variant has not been proven on the phone yet.
+the build if any Rust type name is in it. With `lto=thin` this variant boots and is in daily use on the phone
+(see "Boot results on the phone"); with `lto=full` it has not been tried there.
+
+## Tuning
+
+What decides frame rate, heat and touch latency on this phone (GPU driver, thermal limits, the vendor
+scheduler and its governors, the touch driver) is in the stock OnePlus vendor modules, which this kernel loads
+unchanged. The kernel image can only change the defaults below, so expect the same sustained frame rate as
+stock. `tuning_skip` takes any of these names, so one patch at a time can be left out and compared on the phone.
+
+| Patch | Change | Default |
+|---|---|---|
+| `reduce_freeze_timeout` | Freezer gives up after 1 s instead of 20 s and ignores writes to `/sys/power/pm_freeze_timeout`. A slow freeze under load then aborts suspend instead of finishing it. | left out |
+| `increase_ext4_default_commit_age` | ext4 journal commit every 30 s instead of 5 s. It only reaches ext4 partitions (on the usual OnePlus layout `/data` is f2fs), where it gains nothing and can lose up to 30 s of updates on a crash. | left out |
+| `reduce_cache_pressure` | `vfs_cache_pressure` default 100 -> 50. | applied |
+| `disable_cache_hot_buddy` | Scheduler feature `CACHE_HOT_BUDDY` off. | applied |
+| `reduce_gc_thread_sleep_time`, `f2fs_reduce_congestion`, `f2fs_enlarge_min_fsync_blocks` | f2fs: urgent GC sleep 500 -> 50 ms, congestion wait 20 -> 6 ms, in-place-update fsync threshold 8 -> 20 blocks. | applied |
+| `minimise_wakeup_time`, `avoid_extra_s2idle_wake_attempts`, `reduce_pci_pme_wakeups` | Shorter alarm wakeup hold, one s2idle wake per abort, PCI PME poll every 4 s instead of 1 s. | applied |
+| `increase_sk_mem_packets` | Socket memory quantum 256 -> 1024 packets. | applied |
+| `optimized_mem_operations`, `mem_opt_prefetch`, `clear_page_16bytes_align`, `int_sqrt`, `file_struct_8bytes_align` | Micro-optimisations of string, copy, page-clear and square-root helpers. | applied |
+| `silence_irq_cpu_logspam`, `silence_system_logspam` | Fewer kernel log lines (IRQ affinity warnings; lines written by healthd, logd, dashd). | applied |
+
+`wq_power_efficient` sets `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`, which stock leaves off: work queued on
+power-efficient workqueues may run on a CPU that is already awake instead of waking the one that queued it.
+Its effect on this phone has not been measured.
+
+A build with the default `tuning_skip` and `wq_power_efficient` has not been flashed yet. `tuning_skip` empty
+and `wq_power_efficient` off give the earlier recipe.
 
 ## Size limit
 
@@ -86,10 +113,10 @@ indirect calls between the kernel and stock modules keep matching.
 | H | `lto=none`, stealth additions, `quiet_extra` off, `module_unprotect` off | Boots. Full on-device audit passed. |
 | H2 | H + `quiet_extra` + `module_unprotect=all` | Hangs at the first logo. |
 | G | `lto=thin`, `rust_mode=keep`, + `quiet_extra` + `module_unprotect=all` | Hangs at the first logo. |
+| T (2026-12-09 build) | `lto=thin`, `rust_mode=keep`, `quiet_extra` off, `module_unprotect` off, full 18-patch tuning | Boots. In use on the phone, tested with BGMI and PUBG. |
 
 H2 differs from H only by those two switches, so one of them breaks boot. Until test builds with one switch
-each have been tried, both stay off by default. Whether Rust + ThinLTO (`rust_mode=keep`) boots is therefore
-still unknown: G never ran without the two switches.
+each have been tried, both stay off by default. T shows that Rust + ThinLTO (`rust_mode=keep`) itself boots.
 
 ## Files
 

@@ -12,6 +12,7 @@
 #   FULL_LTO_INLINE  link-time inline threshold for LTO=full, or "default" for LLVM's own threshold
 #   NOVA_PIN_OVERRIDE  full 40-char sha of another commit on Nova's builtin branch
 #   WITH_NTSYNC / WITH_BBRV3 / WITH_TUNING / WITH_UNICODE   true | false
+#   TUNING_SKIP      space-separated tuning patch names to leave out (default: the two that change failure behaviour)
 #   WITH_HIDE_ADB    true | false   hide /dev/socket/adbd and @jdwp-control from app UIDs (in-kernel, no module)
 #   WITH_KSU_QUIET   true | false   CONFIG_KSU_NOPRINTK (handled by required_config in lib.sh)
 #   WITH_QUIET_EXTRA true | false   also silence NoMount, the BBG banner, the LSM name and userspace log lines
@@ -456,28 +457,47 @@ else
 fi
 
 # --------------------------------------------------------------------------------------------------------
-say "12/12 WildKernels tuning patches (exact proven stable 18-patch set)"
+say "12/12 WildKernels tuning patches (18-patch set, minus TUNING_SKIP)"
+# TUNING_SKIP: space-separated patch names to leave out. The default drops the two patches that change what
+# happens when something goes wrong rather than how fast the normal path is:
+#   reduce_freeze_timeout             freezer gives up after 1 s instead of 20 s and ignores writes to
+#                                     /sys/power/pm_freeze_timeout, so a slow freeze under load aborts suspend
+#   increase_ext4_default_commit_age  ext4 journal commit every 30 s instead of 5 s (reaches ext4 only; those
+#                                     partitions gain nothing and can lose up to 30 s of updates on a crash)
+# Pass an empty TUNING_SKIP for the full set that ran on the phone before.
+TUNING_ALL="optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch \
+minimise_wakeup_time int_sqrt reduce_gc_thread_sleep_time f2fs_reduce_congestion reduce_freeze_timeout \
+disable_cache_hot_buddy f2fs_enlarge_min_fsync_blocks increase_ext4_default_commit_age \
+increase_sk_mem_packets reduce_pci_pme_wakeups silence_irq_cpu_logspam silence_system_logspam \
+clear_page_16bytes_align avoid_extra_s2idle_wake_attempts"
+TUNING_SKIP="${TUNING_SKIP-reduce_freeze_timeout increase_ext4_default_commit_age}"
+tuning_skipped() { case " $TUNING_SKIP " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 if [ "${WITH_TUNING:-true}" != true ]; then
   echo "skipped (WITH_TUNING=false)"
 else
-  for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch \
-           minimise_wakeup_time int_sqrt reduce_gc_thread_sleep_time f2fs_reduce_congestion reduce_freeze_timeout \
-           disable_cache_hot_buddy f2fs_enlarge_min_fsync_blocks increase_ext4_default_commit_age \
-           increase_sk_mem_packets reduce_pci_pme_wakeups silence_irq_cpu_logspam silence_system_logspam; do
-    echo "-- $p"
-    apply_patch "$WP/$p.patch" -F3
+  for s in $TUNING_SKIP; do
+    case " $TUNING_ALL " in *" $s "*) ;; *) die "TUNING_SKIP names an unknown tuning patch: '$s'" ;; esac
   done
-
-  echo "-- clear_page_16bytes_align"
-  sed 's/SYM_FUNC_START_PI(clear_page)/SYM_FUNC_START_PI(__pi_clear_page)/' "$WP/clear_page_16bytes_align.patch" > "$WORK/clear_page.patch"
-  grep -q '__pi_clear_page' arch/arm64/lib/clear_page.S || die "arch/arm64/lib/clear_page.S missing __pi_clear_page"
-  apply_patch "$WORK/clear_page.patch" -F3
-
-  echo "-- avoid_extra_s2idle_wake_attempts"
-  if sed -n '/^void pm_system_wakeup(void)/,/^}/p' drivers/base/power/wakeup.c | grep -q 'suspend_abort_fs_sync();'; then
-    sed -i '/^void pm_system_wakeup(void)/,/^}/{/suspend_abort_fs_sync();/d}' drivers/base/power/wakeup.c
-  fi
-  apply_patch "$WP/avoid_extra_s2idle_wake_attempts.patch" -F3
+  applied=0
+  for p in $TUNING_ALL; do
+    if tuning_skipped "$p"; then echo "-- $p: left out (TUNING_SKIP)"; continue; fi
+    echo "-- $p"
+    case "$p" in
+      clear_page_16bytes_align)
+        sed 's/SYM_FUNC_START_PI(clear_page)/SYM_FUNC_START_PI(__pi_clear_page)/' "$WP/clear_page_16bytes_align.patch" > "$WORK/clear_page.patch"
+        grep -q '__pi_clear_page' arch/arm64/lib/clear_page.S || die "arch/arm64/lib/clear_page.S missing __pi_clear_page"
+        apply_patch "$WORK/clear_page.patch" -F3 ;;
+      avoid_extra_s2idle_wake_attempts)
+        if sed -n '/^void pm_system_wakeup(void)/,/^}/p' drivers/base/power/wakeup.c | grep -q 'suspend_abort_fs_sync();'; then
+          sed -i '/^void pm_system_wakeup(void)/,/^}/{/suspend_abort_fs_sync();/d}' drivers/base/power/wakeup.c
+        fi
+        apply_patch "$WP/avoid_extra_s2idle_wake_attempts.patch" -F3 ;;
+      *)
+        apply_patch "$WP/$p.patch" -F3 ;;
+    esac
+    applied=$((applied + 1))
+  done
+  echo "tuning: $applied patch(es) applied, left out: ${TUNING_SKIP:-none}"
 fi
 
 say "integration finished cleanly"
