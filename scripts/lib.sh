@@ -82,6 +82,9 @@ required_config() {
     echo "# ---- added by scripts/lib.sh required_config from the workflow switches ----"
     if [ "${WITH_NTSYNC:-true}" = true ]; then echo "CONFIG_NTSYNC=y"; fi
     if [ "${WITH_KSU_QUIET:-true}" = true ]; then echo "CONFIG_KSU_NOPRINTK=y"; else echo "CONFIG_KSU_NOPRINTK=n"; fi
+    # Stock GKI leaves this off. It only changes the default of workqueue.power_efficient: work queued on
+    # WQ_POWER_EFFICIENT workqueues may run on any CPU that is already awake instead of waking the queueing one.
+    if [ "${WITH_WQ_POWER_EFFICIENT:-true}" = true ]; then echo "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"; else echo "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=n"; fi
     if rust_kept; then
       echo "CONFIG_RUST=y"
       echo "CONFIG_ANDROID_BINDER_IPC_RUST=m"

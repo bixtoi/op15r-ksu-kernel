@@ -60,7 +60,15 @@ on:
         type: boolean
         default: true
       tuning:
-        description: "Apply proven WildKernels 18-patch tuning set"
+        description: "Apply the WildKernels tuning set (18 patches, minus tuning_skip)"
+        type: boolean
+        default: true
+      tuning_skip:
+        description: "Tuning patches to leave out, space-separated (empty = all 18). Default drops the two that change failure behaviour"
+        type: string
+        default: "reduce_freeze_timeout increase_ext4_default_commit_age"
+      wq_power_efficient:
+        description: "CONFIG_WQ_POWER_EFFICIENT_DEFAULT: power-efficient workqueues run on any awake CPU (battery; stock leaves it off)"
         type: boolean
         default: true
       unicode:
@@ -94,6 +102,8 @@ env:
   MODULE_UNPROTECT: ${{ inputs.module_unprotect }}
   WITH_BBRV3: ${{ inputs.bbrv3 }}
   WITH_TUNING: ${{ inputs.tuning }}
+  TUNING_SKIP: ${{ inputs.tuning_skip }}
+  WITH_WQ_POWER_EFFICIENT: ${{ inputs.wq_power_efficient }}
   WITH_UNICODE: ${{ inputs.unicode }}
 
 jobs:
@@ -353,7 +363,7 @@ jobs:
             echo "- **Kernel base:** Google GKI \`$COMMON_TAG\` (\`${COMMON_COMMIT_PREFIX}\`, Linux 6.12.69), stock AutoFDO profile"
             echo "- **LTO:** \`$LTO\` (Rust mode \`$RUST_MODE\`; full-LTO inline threshold \`${FULL_LTO_INLINE}\` applies to lto=full only)"
             echo "- **Root:** SukiSU Nova Forgejo \`builtin\` @ \`${NOVA_SHORT}\`, reports \`${KSU_KERNEL_VERSION}\`, KPM enabled, official Nova signing key only, shipped with \`$(basename "$MANAGER_APK")\`"
-            echo "- **Features:** SUSFS (logging off), NoMount \`v2.3.1\`, Baseband Guard, NTSync (\`$WITH_NTSYNC\`), MGLRU, BBRv3 default + fq_codel default qdisc, Unicode bypass fix, WildKernels 18-patch tuning (\`$WITH_TUNING\`)"
+            echo "- **Features:** SUSFS (logging off), NoMount \`v2.3.1\`, Baseband Guard, NTSync (\`$WITH_NTSYNC\`), MGLRU, BBRv3 default + fq_codel default qdisc, Unicode bypass fix, WildKernels tuning (\`$WITH_TUNING\`, left out: \`${TUNING_SKIP:-none}\`), power-efficient workqueues (\`$WITH_WQ_POWER_EFFICIENT\`)"
             echo "- **Stealth:** reports the stock release \`$STOCK_RELEASE\` and build date by itself, \`/proc/config.gz\` with every root symbol removed, ADB/JDWP socket hiding (\`$WITH_HIDE_ADB\`), silent KernelSU log (\`$WITH_KSU_QUIET\`)"
             echo
             echo "| Component | Pinned commit |"
